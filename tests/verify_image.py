@@ -11,6 +11,13 @@ result = subprocess.run(["podman", "run", "--rm", image,
 if re.search(r"(error|failed|unsupported|unknown key)", result.stderr, re.I):
     raise RuntimeError(result.stderr)
 units = {match[0]: match[1] for match in re.findall(r"---([^\n]+)---\n(.*?)(?=\n---|\Z)", result.stdout, re.S)}
+
+def effective(unit, key):
+    """Last assignment wins: drop-ins merged by Quadlet override the unit's own value."""
+    values = [line.split("=", 1)[1] for line in unit.splitlines() if line.startswith(key + "=")]
+    return values[-1] if values else None
+
+
 expected = set()
 for quadlet in Path("quadlets").glob("*"):
     if quadlet.suffix == ".container":
@@ -28,8 +35,14 @@ for quadlet in Path("quadlets").glob("*"):
         assert any("homelab-prepare.service" in line.split("=", 1)[1].split() for line in units[name].splitlines() if line.startswith("Requires=")), name
         assert "PartOf=homelab.target" in units[name], name
 assert units.keys() == expected, units.keys() ^ expected
+# systemd must outlast podman's SIGTERM grace period, or it aborts the stop and backups refuse to run.
+for name, unit in units.items():
+    grace = re.search(r"--stop-timeout (\d+) ", unit)
+    stop = effective(unit, "TimeoutStopSec")
+    if grace and stop is not None:
+        assert int(stop) > int(grace[1]), (name, stop, grace[1])
 assert "--stop-timeout 60 " in units["homeassistant.service"]
-assert "TimeoutStopSec=100" in units["homeassistant.service"]
+assert effective(units["homeassistant.service"], "TimeoutStopSec") == "100"
 assert "NOBLE_BINDINGS=dbus" in units["matter.service"]
 assert "/run/dbus:/run/dbus:ro" in units["matter.service"]
 assert "label=type:spc_t" in units["matter.service"]
@@ -38,7 +51,7 @@ for directive in ("Requires=", "After="):
                for line in units["matter.service"].splitlines()
                if line.startswith(directive))
 assert "--stop-timeout 40 " in units["depanator.service"]
-assert "TimeoutStopSec=60" in units["depanator.service"]
+assert effective(units["depanator.service"], "TimeoutStopSec") == "60"
 assert "--user 1000:1000" in units["depanator.service"]
 assert "--publish" not in units["depanator.service"]
 for alias in ("host.docker.internal", "host.containers.internal"):
