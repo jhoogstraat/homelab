@@ -4,7 +4,7 @@ Description=TREK travel planner
 [Container]
 ContainerName=trek
 # Patched ARM64 artifact (images/trek); rebuild and scan before changing this pin.
-Image=ghcr.io/jhoogstraat/homelab:trek-sha-c4b0865be389257e08fd4cadacdcc348f86a307c@sha256:2c93da55919f548915412d2d11eeb60193ba4348b569ce84a5cfd47ed9e1b714
+Image=ghcr.io/jhoogstraat/homelab:trek-sha-d34711350d0a1308fcd7ca7e48ff8e0e604b544e@sha256:50cf1f6b8e9c6e4cfdaa048b798bf3ca424e55a6c40cf5ed4ced766b3de71999
 UserNS=auto
 Network=public.network:ip=10.92.0.15
 Volume=/var/lib/homelab/apps/%p/data:/app/data:Z,idmap=uids=@0-1000-1;gids=@0-1000-1
