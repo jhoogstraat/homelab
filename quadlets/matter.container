@@ -5,8 +5,7 @@ After=bluetooth.service
 
 [Container]
 ContainerName=matter
-# renovate: datasource=docker depName=ghcr.io/matter-js/matterjs-server
-Image=ghcr.io/matter-js/matterjs-server:1.6.0@sha256:9eb98c839d0b4b07f9230b96ad52de570f7f2a7c286c5992b4c04b6b26c08a3f
+Image=ghcr.io/jhoogstraat/homelab:matter-sha-7a32cfd0bdbf80a73abe870f2e0572e84f3f0e72@sha256:3f62703196e4145569765b19325226d37be6a7c09710237aae1587af3f56db19
 
 Network=host
 
