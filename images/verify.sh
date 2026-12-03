@@ -10,7 +10,10 @@ case "$app" in
     podman run --rm --network none --entrypoint /bin/sh "$image" -ec 'find /app/node_modules -type f -name esbuild -exec sh -c '\''for binary do if head -c4 "$binary" | grep -q ELF; then "$binary" --version; fi; done'\'' sh {} +; cd /app; node -e '\''const p = require("./package.json"); if (!p.scripts["start:with-migrations"]) process.exit(1)'\'''
     ;;
   trek)
-    podman run --rm --network none --entrypoint /bin/sh "$image" -ec 'test ! -e /usr/local/bin/kitinerary-extractor; ! dpkg -s libxml2 >/dev/null 2>&1'
+    podman run --rm --network none --entrypoint /bin/sh "$image" -ec 'test ! -e /usr/local/bin/kitinerary-extractor; ! dpkg -s libxml2 >/dev/null 2>&1; cd /app; node -e '\''if (require("cross-spawn/package.json").version !== "7.1.2") process.exit(1); require("cross-spawn")'\'''
+    ;;
+  matter)
+    podman run --rm --network none --entrypoint /bin/sh "$image" -ec 'test "$(id -u)" = 1000; test -f /app/node_modules/matter-server/dist/esm/MatterServer.js; cd /app; node -e '\''if (require("cross-spawn/package.json").version !== "7.1.2") process.exit(1); require("cross-spawn")'\'''
     ;;
   homeassistant)
     podman run --rm --network none --entrypoint /bin/sh "$image" -ec 'python3 -c "import authlib; assert authlib.__version__ == \"1.9.0\""'

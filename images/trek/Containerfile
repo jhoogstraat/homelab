@@ -1,5 +1,10 @@
-# 5.0.0 still ships CVE-2026-6653 (libxml2, no fixed Debian package).
+# 5.0.0 still ships CVE-2026-6653 (libxml2, no fixed Debian package);
+# 5.2.1 still ships CVE-2026-137199 (cross-spawn 7.0.6).
 # Drop this recipe once an upstream release scans clean.
+# TREK ships node without npm, so fetch the fixed package here.
+FROM docker.io/library/node:24.22.3-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS npm
+WORKDIR /out
+RUN npm pack --silent cross-spawn@7.1.2 && tar -xzf cross-spawn-7.1.2.tgz
 FROM docker.io/mauriceboe/trek:5.2.1@sha256:7935eeb96db3202b5af896951fd96379d6eb4d3608ce93a1f2e8f850e10a2257
 USER root
 # The optional KItinerary extractor pulls in Debian's unpatched libxml2.
@@ -7,5 +12,8 @@ USER root
 RUN apt-get purge -y libkitinerary-bin libxml2 && \
     apt-get autoremove -y && \
     rm -rf /var/lib/apt/lists/* && \
-    rm -f /usr/local/bin/kitinerary-extractor
+    rm -f /usr/local/bin/kitinerary-extractor && \
+    rm -rf /app/node_modules/cross-spawn
+# Same dependency ranges as 7.0.6, so the existing which/path-key/shebang-command copies resolve.
+COPY --from=npm /out/package /app/node_modules/cross-spawn
 ENV KITINERARY_EXTRACTOR_PATH=""

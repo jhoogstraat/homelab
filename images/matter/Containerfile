@@ -1,0 +1,10 @@
+# 1.6.0 and 1.6.1 still ship CVE-2026-137199 (cross-spawn 7.0.6).
+# Drop this recipe once an upstream release scans clean.
+FROM ghcr.io/matter-js/matterjs-server:1.6.0@sha256:9eb98c839d0b4b07f9230b96ad52de570f7f2a7c286c5992b4c04b6b26c08a3f
+USER root
+COPY images/patch-node.py /tmp/patch-node.py
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends python3 \
+    && python3 /tmp/patch-node.py \
+    && apt-get purge -y --auto-remove python3 \
+    && rm -rf /var/lib/apt/lists/* /tmp/patch-node.py
+USER 1000:1000
