@@ -6,7 +6,14 @@ import shutil
 import subprocess
 import tempfile
 
-fixed = {"tar": "7.5.19", "proxy-addr": "2.0.8", "seroval": "1.6.2", "shell-quote": "1.11.0"}
+fixed = {"tar": "7.5.19", "proxy-addr": "2.0.8", "seroval": "1.6.2", "shell-quote": "1.11.0", "cross-spawn": "7.1.2"}
+
+
+def release(version):
+    """Numeric release tuple; pre-release suffixes are ignored."""
+    return tuple(int(part) for part in version.split("-")[0].split("+")[0].split("."))
+
+
 roots = [Path("/app/node_modules"), Path("/usr/local/lib/node_modules")]
 packages = []
 for root in roots:
@@ -15,7 +22,9 @@ for root in roots:
             package = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if package.get("name") in fixed and package.get("version") != fixed[package["name"]]:
+        # Only older copies: never downgrade a dependency the upstream image already updated.
+        name, version = package.get("name"), package.get("version")
+        if name in fixed and isinstance(version, str) and release(version) < release(fixed[name]):
             packages.append((path.parent, package["name"]))
 for target, name in packages:
     with tempfile.TemporaryDirectory() as directory:

@@ -120,6 +120,10 @@ jobs:
           git push -f origin "$branch"
           gh pr create --base main --head "$branch" --title "chore: pin patched application images from ${COMMIT_SHA::7}" \
             --body "Pins the images published by ${GITHUB_SERVER_URL}/${REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. Merged automatically once CI passes."
-          sleep 60  # let the PR's checks register
+          # GitHub can take many minutes to start a PR's checks; gh pr checks fails while there are none.
+          for _ in $(seq 60); do
+            sleep 30
+            [ "$(gh pr view "$branch" --json statusCheckRollup --jq '.statusCheckRollup | length')" -gt 0 ] && break
+          done
           gh pr checks "$branch" --watch --fail-fast
           gh pr merge "$branch" --squash --delete-branch

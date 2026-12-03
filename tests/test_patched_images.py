@@ -37,6 +37,30 @@ class NodeImagePatchTests(unittest.TestCase):
             self.assertTrue((link / "node_modules/dependency/package.json").is_file())
             self.assertFalse((link / "node_modules/.package-lock.json").exists())
 
+    def test_only_older_copies_are_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifests = {}
+            for version in ("7.0.6", "7.1.2", "8.0.0"):
+                target = root / version / "cross-spawn"
+                target.mkdir(parents=True)
+                manifests[version] = target / "package.json"
+                manifests[version].write_text(json.dumps({"name": "cross-spawn", "version": version}))
+            installs = []
+            def install(args, **kwargs):
+                installs.append(args[-1])
+                installed = Path(args[args.index("--prefix") + 1]) / "node_modules/cross-spawn"
+                installed.mkdir(parents=True)
+                (installed / "package.json").write_text('{"name":"cross-spawn","version":"7.1.2"}')
+                return subprocess.CompletedProcess(args, 0)
+            def packages(path, pattern):
+                return list(manifests.values()) if str(path) == "/app/node_modules" else []
+            with patch.object(Path, "rglob", packages), patch("subprocess.run", install):
+                runpy.run_path(str(SCRIPT), run_name="__main__")
+            self.assertEqual(installs, ["cross-spawn@7.1.2"])
+            versions = {v: json.loads(m.read_text())["version"] for v, m in manifests.items()}
+            self.assertEqual(versions, {"7.0.6": "7.1.2", "7.1.2": "7.1.2", "8.0.0": "8.0.0"})
+
 
 class EsbuildImagePatchTests(unittest.TestCase):
     def test_all_native_copies_are_replaced_and_javascript_wrapper_is_preserved(self):
