@@ -65,7 +65,7 @@ You are done when the newest run of every workflow on `main` passes, or when you
 | A nightly run hasn't started | GitHub starts scheduled runs up to hours late. Normal | Trigger it with `gh workflow run` only if the Pi's 04:00 update would miss it |
 | Renovate red | Usually an expired `RENOVATE_TOKEN` or invalid `renovate.json` | Validate with `npx renovate@latest --platform=local --dry-run=lookup`. The user renews the token |
 | Renovate PR not merging | Failed checks, no checks, a major update, or a Fedora release inside its 30 days. Renovate merges at most two PRs per run | Fix the cause, then tick the rebase checkbox on the PR, since Renovate rebases only on conflict. PRs without checks need a workflow whose `paths` match the file |
-| New patched image not picked up | The pin job replaces only existing `<app>-sha-` references | Point the Quadlet at the published image once by hand |
+| Pin job fails with `no Quadlet references` | A Quadlet pins neither the app's `<app>-sha-` image nor the final `FROM` of `images/<app>/Containerfile` | Set the Quadlet's `Image=` to that `FROM`, then rerun the workflow |
 | Pi skipped the update | Host updates need a full backup and passing recovery checks | Read `journalctl -u bootc-fetch-apply-updates`. Keep the maintenance manifest in place and follow [Maintenance](#maintenance) |
 | `bootc-fetch-apply-updates` ended with `signal` in the previous boot | The reboot stopped it. Normal when the new image booted | Confirm the booted digest |
 | Pi broken after an update | Bad image or failed migration | Ask the user, then `sudo bootc rollback` and reboot. If a database migrated, restore that app's data too ([restore](#restore-and-restore-drill)) |

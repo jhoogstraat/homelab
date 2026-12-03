@@ -109,7 +109,7 @@ jobs:
           for app in $(jq -r '.[]' <<< "$APPS"); do
             image="ghcr.io/${REPOSITORY}:${app}-sha-${COMMIT_SHA}"
             digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
-            sed -i -E "s#ghcr\.io/${REPOSITORY}:${app}-sha-[0-9a-f]+@sha256:[0-9a-f]+#${image}@${digest}#" quadlets/*.container
+            scripts/pin-patched-image "$app" "${image}@${digest}"
           done
           git diff --quiet && exit 0
           branch="pin-patched-images-${GITHUB_RUN_ID}"

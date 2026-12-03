@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Point the Quadlets at a published patched image: pin-patched-image <app> <image@digest>.
+
+Replaces the app's existing patched pin. An app's first patched image replaces the
+Quadlet's upstream pin that equals the final FROM in images/<app>/Containerfile, together
+with its Renovate comment, since Renovate then tracks that FROM instead.
+"""
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def pin(app, reference, root=ROOT):
+    repository = reference.split(":")[0]
+    patched = re.compile(rf"{re.escape(repository)}:{re.escape(app)}-sha-[0-9a-f]+@sha256:[0-9a-f]+")
+    base = [line.split()[1] for line in (root / "images" / app / "Containerfile").read_text().splitlines()
+            if line.startswith("FROM ")][-1]
+    upstream = re.compile(rf"^(?:# renovate: .*\n)?Image={re.escape(base)}$", re.MULTILINE)
+    quadlets = sorted((root / "quadlets").glob("*.container"))
+    texts = {path: path.read_text() for path in quadlets}
+    if not any(patched.search(text) for text in texts.values()):
+        patched, reference = upstream, "Image=" + reference
+    changed = False
+    for path, text in texts.items():
+        new = patched.sub(lambda _: reference, text)
+        if new != text:
+            path.write_text(new)
+            changed = True
+    if not changed:
+        sys.exit(f"{app}: no Quadlet references ghcr.io {app}-sha- images or Image={base}")
+
+
+if __name__ == "__main__":
+    pin(*sys.argv[1:3])
