@@ -6,7 +6,7 @@ The ARM64 derivatives in `images/` keep the pinned upstream application versions
 | --- | --- |
 | Home Assistant | Alpine package upgrades only |
 | OTBR | Debian package upgrades only; upstream tempio and OTBR binaries; `FLOW_CONTROL=0` in `configs/environment/otbr` |
-| Papra | Debian package upgrades; affected npm packages replaced with published fixes (`images/patch-node.py`); native esbuild copies rebuilt with current Go (`images/patch-esbuild.py`); `python3` purged after patching; `nonroot` user |
+| Papra | Built from the release tag with `images/papra/better-auth-1.7.patch` (better-auth 1.7); Debian package upgrades; affected npm packages replaced with published fixes (`images/patch-node.py`); native esbuild copies rebuilt with current Go (`images/patch-esbuild.py`); `python3` purged after patching; `nonroot` user (uid 999) |
 | TREK | KItinerary and `libxml2` removed, so booking-file import is unavailable |
 | Matter | Debian package upgrades; affected npm packages replaced with published fixes (`images/patch-node.py`); upstream `1000:1000` user |
 
@@ -19,3 +19,15 @@ Image rollback does not undo database migrations; keep data backups and previous
 ## Matter
 
 Matter runs the derivative of `ghcr.io/matter-js/matterjs-server` (base pinned in `images/matter/Containerfile`). It uses BlueZ over a read-only `/run/dbus` mount (`NOBLE_BINDINGS=dbus`, `spc_t`). Direct BLE commissioning from the Pi has not worked (HCI `0x3e`); commission through the Home Assistant iPhone app over Thread.
+
+## Papra
+
+Papra 26.7.1 pins better-auth 1.6.11, which has CVE-2026-114607; the fix exists only in better-auth 1.7.7 and later, and Papra has not released its upgrade (papra-hq/papra#1617). `images/papra/Containerfile` therefore builds the release from source, following upstream's `packages/app/Dockerfile.rootless`, after applying `better-auth-1.7.patch`:
+
+- better-auth and `@better-auth/expo` 1.7.30, with the lockfile.
+- Client: no `genericOAuthClient`; custom OAuth providers sign in through `signIn.social`, and two-factor enrolment asks for `method: "totp"`.
+- Server: migration `two-factor-account-lockout` adds the `failed_verification_count` and `locked_until` columns that 1.7's two-factor lockout writes. It skips columns that already exist.
+
+Custom OAuth providers (`AUTH_PROVIDERS_CUSTOMS`, unused here) now call back to `/api/auth/callback/<providerId>` instead of `/api/auth/oauth2/callback/<providerId>`.
+
+Renovate updates `PAPRA_VERSION` and `PAPRA_COMMIT` together. A Papra release the patch no longer applies to fails the build, so its PR stays open. Once a release ships better-auth 1.7.7 or later, drop the patch and the source build.

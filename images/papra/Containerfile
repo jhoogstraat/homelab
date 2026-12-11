@@ -1,3 +1,15 @@
+# Papra 26.7.1 ships better-auth 1.6.11 (CVE-2026-114607, fixed only in 1.7.7), and its own
+# upgrade (papra-hq/papra#1617) is unmerged. So this builds the release from source with
+# better-auth-1.7.patch: better-auth 1.7, the client's move off genericOAuthClient, TOTP enrolment
+# via method "totp", and a migration for 1.7's two-factor lockout columns.
+# The stages follow upstream's packages/app/Dockerfile.rootless.
+# Drop the patch once a Papra release ships better-auth >= 1.7.7; the migration skips columns
+# that already exist, so upstream's own migration for them can follow.
+
+# Papra release and its commit, updated together by Renovate (custom manager in renovate.json).
+ARG PAPRA_VERSION=26.7.1
+ARG PAPRA_COMMIT=3078ac59e953ee9a96e8f5ad7a967ae39e594037
+
 FROM docker.io/library/golang:1.27.5-alpine@sha256:65d3a95d796975da5652187b1a07f045db323be4f36a9549d40b7a6ae36f51dc AS esbuild
 RUN apk add --no-cache git
 WORKDIR /esbuild
@@ -6,8 +18,47 @@ RUN git clone https://github.com/evanw/esbuild.git . \
     && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/0.18.20 ./cmd/esbuild \
     && git checkout d6b668f96fb00d6a6d035f058e38b6bd2507beb6 \
     && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/0.25.10 ./cmd/esbuild
-FROM ghcr.io/papra-hq/papra:latest-rootless@sha256:d1f596a35332ad04d8a69d88a5e19bc82acd47f2bc2fe687dd2145b1ef5a8b19
-USER root
+
+FROM docker.io/library/node:26.12.1-slim@sha256:36793bcbb160a6a16cede1e62b93f84e26b78a972a8a4c0b879c1c12f22761ec AS base
+RUN npm install -g pnpm@12.4.2
+
+FROM base AS source
+ARG PAPRA_VERSION
+ARG PAPRA_COMMIT
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git
+WORKDIR /src
+COPY images/papra/better-auth-1.7.patch /tmp/better-auth-1.7.patch
+RUN git clone --depth 1 --branch "@papra/app@${PAPRA_VERSION}" https://github.com/papra-hq/papra.git . \
+    && test "$(git rev-parse HEAD)" = "$PAPRA_COMMIT" \
+    && git apply /tmp/better-auth-1.7.patch
+
+FROM base AS build
+WORKDIR /app
+# Manifests first, like upstream, so only the server, client and their packages are installed.
+COPY --from=source /src/pnpm-lock.yaml /src/pnpm-workspace.yaml ./
+COPY --from=source /src/apps/papra-client/package.json apps/papra-client/package.json
+COPY --from=source /src/apps/papra-server/package.json apps/papra-server/package.json
+COPY --from=source /src/packages/webhooks/package.json packages/webhooks/package.json
+COPY --from=source /src/packages/lecture/package.json packages/lecture/package.json
+COPY --from=source /src/packages/std/package.json packages/std/package.json
+COPY --from=source /src/packages/search-parser/package.json packages/search-parser/package.json
+RUN pnpm install --frozen-lockfile --ignore-scripts
+COPY --from=source /src/ ./
+RUN pnpm --filter "@papra/app-client..." run build \
+    && pnpm --filter "@papra/app-server..." run build \
+    && pnpm --filter=@papra/app-server --prod deploy /prod/papra-server
+
+FROM base
+ARG PAPRA_VERSION
+ARG PAPRA_COMMIT
+# uid 999, which the Quadlet's idmap expects.
+RUN groupadd -r nonroot && useradd -r -g nonroot nonroot \
+    && mkdir -p /home/nonroot && chown -R nonroot:nonroot /home/nonroot
+WORKDIR /app
+RUN mkdir -p ./app-data/db ./app-data/documents && chown -R nonroot:nonroot /app
+COPY --from=build --chown=nonroot:nonroot /prod/papra-server ./
+COPY --from=build --chown=nonroot:nonroot /app/apps/papra-client/dist ./public
+COPY --from=source --chown=nonroot:nonroot /src/pnpm-workspace.yaml ./
 COPY images/patch-node.py /tmp/patch-node.py
 COPY images/patch-esbuild.py /tmp/patch-esbuild.py
 COPY --from=esbuild /out/ /tmp/esbuild/
@@ -17,3 +68,16 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     && apt-get purge -y --auto-remove python3 \
     && rm -rf /var/lib/apt/lists/* /tmp/esbuild /tmp/patch-node.py /tmp/patch-esbuild.py
 USER nonroot
+EXPOSE 1221
+ENV PAPRA_VERSION=${PAPRA_VERSION} \
+    GIT_COMMIT=${PAPRA_COMMIT} \
+    NODE_ENV=production \
+    SERVER_SERVE_PUBLIC_DIR=true \
+    DATABASE_URL=file:./app-data/db/db.sqlite \
+    DOCUMENT_STORAGE_FILESYSTEM_ROOT=./app-data/documents \
+    PAPRA_CONFIG_DIR=./app-data \
+    INGESTION_FOLDER_ROOT=./ingestion \
+    EMAILS_DRY_RUN=true \
+    CLIENT_BASE_URL=http://localhost:1221 \
+    BETTER_AUTH_TELEMETRY=0
+CMD ["pnpm", "start:with-migrations"]

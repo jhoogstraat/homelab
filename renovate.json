@@ -21,6 +21,19 @@
       "datasourceTemplate": "docker"
     },
     {
+      "description": "Papra is built from a release tag (images/papra); its version and commit move together.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^images/papra/Containerfile$/"
+      ],
+      "matchStrings": [
+        "ARG PAPRA_VERSION=(?<currentValue>\\S+)\\nARG PAPRA_COMMIT=(?<currentDigest>[a-f0-9]{40})"
+      ],
+      "depNameTemplate": "papra-hq/papra",
+      "datasourceTemplate": "github-tags",
+      "extractVersionTemplate": "^@papra/app@(?<version>.+)$"
+    },
+    {
       "description": "endoflife.date lists a Fedora release only once it is generally available; the fedora-bootc tag exists months earlier.",
       "customType": "regex",
       "managerFilePatterns": [
