@@ -1,5 +1,5 @@
 # Rebuild the verified SOPS release with dependency security fixes.
-FROM docker.io/library/golang:1.27.4-alpine@sha256:e8e55b7bf3a0faeba720580aa7e4acc04d516e424a5b275eee4f55e98f28dffd AS sops
+FROM docker.io/library/golang:1.27.5-alpine@sha256:65d3a95d796975da5652187b1a07f045db323be4f36a9549d40b7a6ae36f51dc AS sops
 WORKDIR /src
 RUN apk add --no-cache git \
     && git clone --depth 1 --branch v3.13.3 https://github.com/getsops/sops.git . \
