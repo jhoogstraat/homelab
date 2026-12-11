@@ -19,10 +19,15 @@ CVE2 = {"VulnerabilityID": "CVE-2", "Severity": "CRITICAL", "FixedVersion": "2"}
 
 
 class ImageSecurityPolicyTests(unittest.TestCase):
-    def scan(self, image, baseline=None, findings=None, error=False, args=()):
+    def scan(self, image, baseline=None, findings=None, error=False, args=(), accepted=None):
         """Run the scanner on one Quadlet; baseline is the published pin (None: new app).
-        findings maps an image to the vulnerabilities Trivy reports for it."""
+        findings maps an image to the vulnerabilities Trivy reports for it; accepted replaces ACCEPTED."""
         findings = findings or {}
+        script = SCRIPT.read_text()
+        if accepted is not None:
+            empty = "ACCEPTED: dict[tuple[str, str], datetime.date] = {}"
+            self.assertIn(empty, script)
+            script = script.replace(empty, f"ACCEPTED = {accepted!r}")
 
         def run(args, **kwargs):
             if args[0] == "git" and "show" in args:
@@ -40,11 +45,12 @@ class ImageSecurityPolicyTests(unittest.TestCase):
                 os.chdir(directory)
                 Path("quadlets/nested").mkdir(parents=True)
                 Path("quadlets/nested/app.container").write_text(f"[Container]\nImage={image}\n")
+                Path("scan-images").write_text(script)
                 with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": "", "SCAN_BASELINE": "abc"}), \
                      patch("subprocess.run", side_effect=run), redirect_stdout(StringIO()), \
                      patch("sys.argv", ["scan-images", *args]):
                     try:
-                        runpy.run_path(str(SCRIPT), run_name="__main__")
+                        runpy.run_path("scan-images", run_name="__main__")
                         blocked = False
                     except SystemExit:
                         blocked = True
@@ -75,16 +81,19 @@ class ImageSecurityPolicyTests(unittest.TestCase):
         self.assertFalse(self.scan(OLD, baseline=OLD, findings={OLD: [CVE1]}, args=weekly)[0])
 
     def test_accepted_fixable_critical_passes_until_it_expires(self):
-        image = "ghcr.io/jhoogstraat/homelab:papra-sha-" + "c" * 40 + "@sha256:" + "d" * 64
-        cve = {"VulnerabilityID": "CVE-2026-114607", "Severity": "CRITICAL", "FixedVersion": "1.7.7"}
+        image = "ghcr.io/example/homelab:app-sha-" + "c" * 40 + "@sha256:" + "d" * 64
+        cve = {"VulnerabilityID": "CVE-3", "Severity": "CRITICAL", "FixedVersion": "3"}
+        accepted = {("ghcr.io/example/homelab:app", "CVE-3"): datetime.date(2026, 12, 31)}
         nightly = ("--fail-on-fixable",)
-        blocked, records = self.scan(image, baseline=image, findings={image: [cve]}, args=nightly)
-        self.assertFalse(blocked)
-        self.assertEqual((records[0]["fixable"], records[0]["accepted"]), ([], ["CVE-2026-114607"]))
-        self.assertTrue(self.scan(image, findings={image: [cve]})[0])  # new findings still block
+        earlier = type("date", (datetime.date,), {"today": classmethod(lambda cls: datetime.date(2026, 12, 1))})
+        with patch("datetime.date", earlier):
+            blocked, records = self.scan(image, baseline=image, findings={image: [cve]}, args=nightly, accepted=accepted)
+            self.assertFalse(blocked)
+            self.assertEqual((records[0]["fixable"], records[0]["accepted"]), ([], ["CVE-3"]))
+            self.assertTrue(self.scan(image, findings={image: [cve]}, accepted=accepted)[0])  # new findings still block
         later = type("date", (datetime.date,), {"today": classmethod(lambda cls: datetime.date(2027, 1, 1))})
         with patch("datetime.date", later):
-            self.assertTrue(self.scan(image, baseline=image, findings={image: [cve]}, args=nightly)[0])
+            self.assertTrue(self.scan(image, baseline=image, findings={image: [cve]}, args=nightly, accepted=accepted)[0])
 
     def test_scan_errors_and_unpinned_images_block(self):
         self.assertTrue(self.scan(NEW, baseline=OLD, error=True)[0])
