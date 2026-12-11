@@ -6,7 +6,7 @@ After=adguard.container
 [Container]
 ContainerName=papra
 # Patched ARM64 artifact; rebuild and scan before changing this pin.
-Image=ghcr.io/jhoogstraat/homelab:papra-sha-043e4905a5f6e07a8b95cd852c15c1eaf48df38f@sha256:aa971959c6d1c05b45c080db3ce1324c38b1d58de3148c21da542a560a1f3770
+Image=ghcr.io/jhoogstraat/homelab:papra-sha-df5f538434a30d632b4fae27e5292e5cbe2783eb@sha256:b0ce1a136d0e49ae07124b5a672f0a8d3f896de30843672d249059aba62a316e
 UserNS=auto
 
 Network=homelab.network:ip=10.90.0.11
