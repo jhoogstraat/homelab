@@ -40,7 +40,7 @@
   "rebaseWhen": "conflicted",
   "packageRules": [
     {
-      "description": "Image pins (Quadlets, Containerfiles) take digest, patch and minor updates on their own once CI passes; major updates wait for review.",
+      "description": "Image pins (Quadlets, Containerfiles) take digest, patch and minor updates on their own once CI passes; major updates wait for review. No minimumReleaseAge: Docker registries rarely give Renovate a release timestamp, so it would hold these updates forever, and the build, verify and scan checks already gate them.",
       "matchManagers": [
         "custom.regex",
         "dockerfile"
@@ -50,7 +50,6 @@
         "patch",
         "minor"
       ],
-      "minimumReleaseAge": "3 days",
       "automerge": true
     },
     {
