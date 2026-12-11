@@ -6,7 +6,7 @@ After=podman.socket
 [Container]
 ContainerName=socket-proxy
 # renovate: datasource=docker depName=docker.io/library/haproxy
-Image=docker.io/library/haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7
+Image=docker.io/library/haproxy:3.4-alpine@sha256:6e95fb84d945cac83ce618e2223dee6ce2fca126f87c20e5186cd131c773d642
 Network=podman-api.network
 
 # This broker is the only application allowed to open the rootful API socket.
