@@ -4,7 +4,7 @@ The ARM64 derivatives in `images/` keep the pinned upstream application versions
 
 | Image | Changes (pinned versions live in `images/*/Containerfile`) |
 | --- | --- |
-| Home Assistant | Alpine package upgrades and hash-pinned Authlib wheel from PyPI (`images/homeassistant/requirements.txt`) |
+| Home Assistant | Alpine package upgrades only |
 | OTBR | Debian package upgrades only; upstream tempio and OTBR binaries; `FLOW_CONTROL=0` in `configs/environment/otbr` |
 | Papra | Debian package upgrades; affected npm packages replaced with published fixes (`images/patch-node.py`); native esbuild copies rebuilt with current Go (`images/patch-esbuild.py`); `python3` purged after patching; `nonroot` user |
 | TREK | KItinerary and `libxml2` removed, so booking-file import is unavailable; `cross-spawn` replaced with a published fix (TREK ships no npm, so it comes from a `node` build stage) |
