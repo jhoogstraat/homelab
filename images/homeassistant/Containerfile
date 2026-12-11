@@ -1,9 +1,5 @@
-# 2026.11.3 still ships CVE-2026-123158 (openssh-client) and CVE-2026-96760 (Authlib 1.7.2).
+# 2026.12.2 still ships fixable CRITICAL findings in Alpine packages (ffmpeg CVE-2026-135736,
+# mbedtls CVE-2026-115490/CVE-2026-116375, openssh-client CVE-2026-123158).
 # Drop this recipe once an upstream release scans clean.
-FROM ghcr.io/home-assistant/home-assistant:2026.11.3@sha256:ee500645d61b5483d0b05eebd4f2de22c390618ec178df0e1114a77d40d6d650
+FROM ghcr.io/home-assistant/home-assistant:2026.12.2@sha256:4003b64579a9a0a585f141ae49a4213d92fa808af47813c8ea7f40bffeba824f
 RUN apk upgrade --no-cache
-COPY images/homeassistant/requirements.txt /tmp/requirements.txt
-# PyPI only, so the pinned hash matches.
-RUN PIP_EXTRA_INDEX_URL= pip install --no-cache-dir --no-deps --require-hashes \
-      --index-url https://pypi.org/simple -r /tmp/requirements.txt \
-    && rm /tmp/requirements.txt

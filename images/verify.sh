@@ -16,6 +16,6 @@ case "$app" in
     podman run --rm --network none --entrypoint /bin/sh "$image" -ec 'test "$(id -u)" = 1000; test -f /app/node_modules/matter-server/dist/esm/MatterServer.js; cd /app; node -e '\''if (require("cross-spawn/package.json").version !== "7.1.2") process.exit(1); require("cross-spawn")'\'''
     ;;
   homeassistant)
-    podman run --rm --network none --entrypoint /bin/sh "$image" -ec 'python3 -c "import authlib; assert authlib.__version__ == \"1.9.0\""'
+    podman run --rm --network none --entrypoint /bin/sh "$image" -ec 'python3 -c "import homeassistant.const, authlib"'
     ;;
 esac
