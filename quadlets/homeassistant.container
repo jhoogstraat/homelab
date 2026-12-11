@@ -5,7 +5,7 @@ Description=Home Assistant
 ContainerName=homeassistant
 StopTimeout=60
 # Patched ARM64 artifact (images/homeassistant); rebuild and scan before changing this pin.
-Image=ghcr.io/jhoogstraat/homelab:homeassistant-sha-8d31f864400bf7c140df1cb44f4d208fa89ee33c@sha256:2ecc4e146f26c5800ab92fc9ad92956d6af4bda486cf5ec5f35fc0c724275c4e
+Image=ghcr.io/jhoogstraat/homelab:homeassistant-sha-043e4905a5f6e07a8b95cd852c15c1eaf48df38f@sha256:1e800801a244ba4582a57e40e5232435ca9e19839e2ebe2b3c2e9ab81c0dcce4
 
 Network=host
 
