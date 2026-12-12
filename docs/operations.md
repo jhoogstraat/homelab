@@ -34,15 +34,47 @@ Run `restic init` only for a new, empty repository. A new device keeps its timer
 
 | Unit | Schedule | Operation |
 | --- | --- | --- |
-| `bootc-fetch-apply-updates.timer` | Daily 04:00 | `update-host`: cold backup + retention (7 daily, 4 weekly, 12 monthly by host and tag) + optional `BACKUP_HEARTBEAT_URL` ping, prune unused images older than 7 days; then if `bootc upgrade --check` finds a new host image (or a leftover staged one): `bootc upgrade` (stage), pull every pinned app image of the staged deployment, reboot |
+| `bootc-fetch-apply-updates.timer` | Daily 04:00 | `update-host`: clear stale restic locks, cold backup + retention (7 daily, 4 weekly, 12 monthly by host and tag), weekly `restic check --read-data-subset=5%` (nightly again after a failure), prune unused images older than 7 days; then if `bootc upgrade --check` finds a new host image (or a leftover staged one): `bootc upgrade` (stage), pull every pinned app image of the staged deployment, reboot. A failed run retries twice, 30 minutes apart |
+| `homelab-watch.timer` | Every 5 minutes | `watch`: heal, then alert ([Alerts](#alerts)); pings the healthchecks.io dead-man's switch |
 
-Updates run without manual steps. Renovate runs every four hours and again whenever a Renovate PR's checks finish, and opens PRs for image pins in the Quadlets and Containerfiles; digest, patch and minor updates merge as soon as CI (host build or patched image build, image scan) passes, major updates wait for review. Image updates have no minimum release age: registries rarely give Renovate a release timestamp, so it would hold them forever. GitHub Actions take digest and patch updates the same way after 3 days. A new Fedora release replaces the base image tag 30 days after general availability, without review. The image scan runs nightly at 06:23 UTC and opens one issue per fixable critical finding; it does not close them. Patched images in `images/` are rebuilt and re-pinned automatically after each change, and nightly when their OS packages have updates ([patched application images](patched-application-images.md)). The host image rebuilds on every push to `main` and nightly at 21:17 UTC to pick up Fedora package updates (`dnf upgrade`); the nightly run skips the build when `main` already has a published image and `dnf check-update` finds nothing for it. The Pi backs up every night at 04:00 and installs a new host image only when one is available; nights without one cause no upgrade or reboot. Renovate runs in GitHub Actions (`.github/workflows/renovate.yaml`) with the `RENOVATE_TOKEN` secret, a fine-grained PAT for this repository with read/write Contents, Commit statuses, Issues, Pull requests and Workflows; renew it before it expires. `podman-auto-update.timer` is disabled.
+Updates run without manual steps. Renovate runs every four hours and again whenever a Renovate PR's checks finish, and opens PRs for image pins in the Quadlets and Containerfiles; digest, patch and minor updates merge as soon as CI (host build or patched image build, image scan) passes, major updates wait for review. Image updates have no minimum release age: registries rarely give Renovate a release timestamp, so it would hold them forever. GitHub Actions take digest and patch updates the same way after 3 days. A new Fedora release replaces the base image tag 30 days after general availability, without review. The image scan runs nightly at 06:23 UTC and opens one issue per fixable critical finding and closes it once a successful scan no longer finds it. Patched images in `images/` are rebuilt and re-pinned automatically after each change, and nightly when their OS packages have updates ([patched application images](patched-application-images.md)). The host image rebuilds on every push to `main` and nightly at 21:17 UTC to pick up Fedora package updates (`dnf upgrade`); the nightly run skips the build when `main` already has a published image and `dnf check-update` finds nothing for it. The Pi backs up every night at 04:00 and installs a new host image only when one is available; nights without one cause no upgrade or reboot. Renovate runs in GitHub Actions (`.github/workflows/renovate.yaml`) with the `RENOVATE_TOKEN` secret, a fine-grained PAT for this repository with read/write Contents, Commit statuses, Issues, Pull requests and Workflows; renew it before it expires. `podman-auto-update.timer` is disabled.
 
 A backup stops stateful writers for the whole restic scan/upload, then resumes them (purely stateless `cloudflared` and `socket-proxy` stay up). Home Assistant gets 60 s to stop cleanly; an unclean stop or remaining writer aborts the capture. Recovery intent is written to `/var/lib/homelab/maintenance/paused-units.json` before stopping anything and is excluded from backups. `homelab-recover.service` replays it at boot. Recovery waits up to 300 s for units to be active, HA HTTP, a Matter `get_nodes` reply and an attached OTBR role; failure keeps the intent and blocks pruning and updates. Do not delete the manifest to bypass a failed restart; inspect the journal and run `sudo /usr/libexec/homelab resume`.
 
 Backups cover `/var/lib/homelab/{apps,credentials,recovery,maintenance}`, Bluetooth pairings, NetworkManager profiles, machine ID, SSH host keys, `/etc/containers/systemd`, registry auth and fstab. Ciphertext and defaults come from the host image. Cloudflare and other SaaS state need their own account recovery.
 
 Secret changes: update the ciphertext in Git and ship the host image; the next bootc update reboots into it and `homelab-prepare.service` stages the new files under `/run/homelab/secrets/current/<app>`.
+
+## Alerts
+
+The system heals first and reports only what stays broken and needs the owner. Each incident sends one Telegram message when it opens and one `✅ Resolved` when it clears; undelivered messages are retried. Nothing is sent for successful runs, merges or single restarts.
+
+Self-healing that runs before any alert:
+
+- Containers restart forever (`Restart=always`, 30 s apart). Apps with a `HealthCmd` are killed when the check fails (`HealthOnFailure=kill`), then restarted.
+- Apps left stopped by an interrupted backup are resumed by `homelab watch` every 5 minutes.
+- A failed nightly run retries twice. Stale restic locks are cleared before each backup.
+- A filling disk gets every unused image pruned.
+- CI: a failed run on `main` or on a Renovate branch is rerun once, 20 minutes later. The nightly scan closes finding issues that are gone.
+
+| Message | Sent when | What to do |
+| --- | --- | --- |
+| healthchecks.io: `pi1` is down | No ping for 30 minutes: Pi off, hung, offline or `homelab watch` broken | Check power and network, then `ssh pi1 systemctl status homelab-watch.timer` |
+| `<app> keeps failing` | Down or 3+ restarts within an hour, for 15 minutes | Read the log in the message, `journalctl -u <app>` |
+| `apps stay stopped after the backup` | Automatic resume fails for 15 minutes | Fix the cause, `sudo /usr/libexec/homelab resume` ([Maintenance](#maintenance)) |
+| `nightly backup and update failed` | No successful run by 07:00 though the Pi was up at 04:00 | [Pi skipped the update](#pipeline-failures), then `sudo systemctl start bootc-fetch-apply-updates.service` |
+| `backup integrity check failed` | `restic check` failed on two nights in a row | Restic session above, `restic check`; repair before relying on the backups |
+| `storage is N% full` | Over 90 % after pruning (clears below 85 %) | Find what grew under `/var/lib/homelab/apps` |
+| `storage became read-only` | `/var` remounted read-only, usually a failing SD card | Replace the card, restore ([restore](#restore-and-restore-drill)) |
+| `power supply too weak` | 3+ kernel under-voltage warnings in 24 hours | Use the official 5.1 V / 3 A supply |
+| `CI: <workflow> keeps failing on main` | The newest run on `main` failed again after its rerun | [Pipeline failures](#pipeline-failures) |
+| `Security fix stuck: <image> <CVE>` | A fixable critical finding is still open after two days | Patch in `images/<app>/`, or the owner adds a dated exception |
+| `Update waiting: <PR>` | A Renovate PR is open for three days (failing checks or a major update) | Fix the checks, or review and merge |
+| `RENOVATE_TOKEN expires <date>` / `expired` | 14 days before expiry, or rejected | Renew the token, update the secret |
+
+Pi alerts come from `homelab watch` (state in `/var/lib/homelab/monitor/`). Pipeline alerts come from the Watch workflow (`scripts/watch-github`, hourly and after each pipeline run); each open pipeline incident is also a GitHub issue labelled `alert`, closed automatically when resolved.
+
+Credentials: `secrets/alerts.enc.env` (SOPS, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `HEALTHCHECK_URL`) for the Pi, and the repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` for the workflow. The healthchecks.io check uses a 5-minute period, a 30-minute grace time and its own Telegram integration.
 
 ## Pipeline failures
 

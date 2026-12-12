@@ -18,6 +18,8 @@ Traefik and Beszel use a restricted API broker; only that broker mounts the root
 
 Every app in `quadlets/`, including Home Assistant, homepage, Matter and OTBR, starts with `homelab.target`.
 
+Faults heal on their own where they can (restarts, health-check kills, retried nightly runs, pipeline reruns). The rest reaches the owner on Telegram, once per incident and once when it clears ([alerts](docs/operations.md#alerts)).
+
 ## Repository
 
 | Path | Responsibility |
@@ -28,7 +30,8 @@ Every app in `quadlets/`, including Home Assistant, homepage, Matter and OTBR, s
 | `configs/environment/` | Git-owned infrastructure settings |
 | `configs/defaults/` | First-install application settings |
 | `secrets/*.enc.env` | SOPS-encrypted application credentials |
-| `scripts/homelab` | Preparation, backup, recovery and guarded host updates |
+| `scripts/homelab` | Preparation, backup, recovery, guarded host updates and alerting |
+| `scripts/watch-github` | Pipeline alerting: reruns, stuck updates, token expiry |
 | `scripts/build-host` | Host accounts, SSH, firewall and service enablement |
 | `systemd/` | Maintenance timers and application lifecycle |
 | `tests/` | State preservation, recovery and API-boundary checks |

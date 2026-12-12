@@ -1,0 +1,34 @@
+name: Watch
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 * * * *'
+  # React when a pipeline finishes instead of waiting for the (often late) schedule.
+  workflow_run:
+    workflows: [Build bootc Image, Build patched application images, Image security, Renovate]
+    types: [completed]
+permissions:
+  contents: read
+  issues: write         # one issue per incident, closed when resolved
+  actions: write        # rerun failed runs once
+  pull-requests: read
+  checks: read
+concurrency:
+  group: watch
+  cancel-in-progress: false
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Heal or alert
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 scripts/watch-github

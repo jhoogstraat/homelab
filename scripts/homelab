@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Local application initialization and consistent, encrypted restic backups."""
+"""Local application initialization, consistent encrypted restic backups and alerting."""
 
 import argparse
 import contextlib
@@ -8,12 +8,14 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -25,6 +27,7 @@ RUN = Path(os.environ.get("HOMELAB_RUN", "/run/homelab"))
 STATELESS_UNITS = frozenset({"cloudflared.service", "socket-proxy.service"})
 SECRET_KEYS = {
     "adguard": ("ADGUARD_USERNAME", "ADGUARD_PASSWORD", "ADGUARD_PASSWORD_HASH"),
+    "alerts": ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "HEALTHCHECK_URL"),
     "beszel": ("TOKEN", "KEY"),
     "cloudflared": ("TUNNEL_TOKEN",),
     "depanator": ("TELEGRAM_BOT_TOKEN",),
@@ -35,6 +38,14 @@ SECRET_KEYS = {
     "second-brain": ("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "JWT_SIGNING_KEY", "BRAIN_TOKEN"),
     "vaultwarden": ("ADMIN_TOKEN",),
 }
+INTEGRITY_INTERVAL = 6.5 * 86400   # restic check about once a week
+NIGHTLY_HOUR = 4                   # bootc-fetch-apply-updates.timer
+NIGHTLY_WINDOW = 3 * 3600          # the nightly run and its two retries
+UNIT_GRACE = 15 * 60               # systemd keeps restarting; tell the owner after this long
+RECOVERY_GRACE = 15 * 60
+RESTART_LIMIT = 3                  # automatic restarts within an hour that count as failing
+DISK_LIMIT, DISK_CLEAR = 90, 85    # percent used
+UNDERVOLTAGE_LIMIT = 3             # kernel warnings within 24 hours
 
 
 def command(*args, **kwargs):
@@ -42,11 +53,15 @@ def command(*args, **kwargs):
 
 
 @contextlib.contextmanager
-def maintenance():
+def maintenance(wait=True):
     RUN.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (RUN / "maintenance.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
 
 
 def atomic_file(path, content, mode=0o600):
@@ -174,6 +189,9 @@ def stage_secrets():
             "glance": {"adguard-username": initial["ADGUARD_USERNAME"],
                        "adguard-password": initial["ADGUARD_PASSWORD"]},
             "depanator": {"telegram-bot-token": values["depanator"]["TELEGRAM_BOT_TOKEN"]},
+            # Host alerting (homelab watch); never mounted into a container.
+            "alerts": {name.lower().replace("_", "-"): value
+                       for name, value in values["alerts"].items()},
             "kitchen": {"kitchen-token": values["kitchen"]["KITCHEN_TOKEN"]},
             "second-brain": {name.lower().replace("_", "-"): value
                              for name, value in values["second-brain"].items()},
@@ -430,6 +448,8 @@ def device_sources():
 def backup():
     # Reject unreachable/uninitialized repositories before interrupting apps.
     backup_credentials()
+    # Removes only stale locks (dead process or older than 30 minutes) left by a killed run.
+    command("restic", "unlock", stdout=subprocess.DEVNULL)
     command("restic", "snapshots", "--json", stdout=subprocess.DEVNULL)
     if not (ROOT / "apps").is_dir():
         raise RuntimeError("Application storage is absent; refusing an empty backup")
@@ -448,12 +468,21 @@ def backup():
     # Retention happens with applications running and only after a full backup.
     command("restic", "forget", "--tag", "homelab", "--group-by", "host,tags",
             "--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "12", "--prune")
-    if heartbeat := os.environ.get("BACKUP_HEARTBEAT_URL"):
-        try:
-            with urllib.request.urlopen(heartbeat, timeout=10):
-                pass
-        except (OSError, urllib.error.URLError) as error:
-            print(f"homelab: backup heartbeat failed: {error}", file=sys.stderr)
+
+
+def verify_backups():
+    """Weekly, read back a random 5% of the repository; a failure retries the next night."""
+    state = read_state("integrity.json")
+    if not state.get("failures") and time.time() - state.get("checked", 0) < INTEGRITY_INTERVAL:
+        return
+    try:
+        command("restic", "check", "--read-data-subset=5%", stdout=subprocess.DEVNULL)
+    except subprocess.CalledProcessError as error:
+        state.update(failures=state.get("failures", 0) + 1, error=str(error))
+        print(f"homelab: backup integrity check failed: {error}", file=sys.stderr)
+    else:
+        state = {"checked": time.time(), "failures": 0}
+    write_state("integrity.json", state)
 
 
 def staged_images():
@@ -476,10 +505,25 @@ def update_available():
 
 def update_host():
     # Runs nightly: one cold backup, prune old unused images, then upgrade and reboot if a new host image exists.
+    try:
+        upgrade_host()
+    except BaseException as error:
+        write_state("maintenance.json", {**read_state("maintenance.json"),
+                                         "failed": time.time(), "error": str(error)})
+        raise
+
+
+def maintenance_succeeded():
+    write_state("maintenance.json", {"succeeded": time.time()})
+
+
+def upgrade_host():
     backup()
+    verify_backups()
     command("podman", "image", "prune", "--all", "--force", "--filter", "until=168h",
             stdout=subprocess.DEVNULL)
     if not update_available():
+        maintenance_succeeded()
         return
     # Run bootc directly under systemd (init_t) so install_exec_t transitions to
     # install_t and keeps CAP_MAC_ADMIN for new SELinux file contexts.
@@ -487,21 +531,294 @@ def update_host():
             "/usr/bin/bootc", "upgrade")
     images = staged_images()
     if images is None:
+        maintenance_succeeded()
         return
     # Pull before rebooting: first-boot pulls can outlast unit start timeouts.
     for image in images:
         command("podman", "pull", "--quiet", image, stdout=subprocess.DEVNULL)
+    maintenance_succeeded()
     command("systemctl", "reboot")
+
+
+# Alerting. Everything that can heal itself does so first (systemd restarts,
+# health-check kills, automatic resume, image pruning, retried nightly runs);
+# Telegram only hears about what is still broken afterwards and needs the owner.
+# One message when an incident opens, one when it clears.
+
+def read_state(name):
+    for directory in (RUN / "monitor", ROOT / "monitor"):
+        try:
+            return json.loads((directory / name).read_text())
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            return {}
+    return {}
+
+
+def write_state(name, data):
+    content = json.dumps(data).encode()
+    try:
+        atomic_file(ROOT / "monitor" / name, content)
+    except OSError:
+        # Read-only storage must not turn every run into a fresh alert.
+        atomic_file(RUN / "monitor" / name, content)
+    else:
+        (RUN / "monitor" / name).unlink(missing_ok=True)
+
+
+def alert_settings():
+    directory = RUN / "secrets/current/alerts"
+    try:
+        return {name: (directory / name).read_text().strip()
+                for name in ("telegram-bot-token", "telegram-chat-id", "healthcheck-url")}
+    except OSError:
+        print("homelab: alert settings are not staged", file=sys.stderr)
+        return None
+
+
+def send_telegram(settings, text):
+    if settings is None:
+        return False
+    data = urllib.parse.urlencode({"chat_id": settings["telegram-chat-id"], "text": text[:4000],
+                                   "disable_web_page_preview": "true"}).encode()
+    url = f"https://api.telegram.org/bot{settings['telegram-bot-token']}/sendMessage"
+    try:
+        with urllib.request.urlopen(url, data=data, timeout=15) as response:
+            return response.status == 200
+    except (OSError, urllib.error.URLError) as error:
+        # Never print the URL: it contains the bot token.
+        print(f"homelab: Telegram alert not delivered: {getattr(error, 'code', type(error).__name__)}",
+              file=sys.stderr)
+        return False
+
+
+def ping_healthcheck(settings):
+    if settings is None:
+        return
+    try:
+        with urllib.request.urlopen(settings["healthcheck-url"], timeout=10):
+            pass
+    except (OSError, urllib.error.URLError) as error:
+        print(f"homelab: healthcheck ping failed: {getattr(error, 'code', type(error).__name__)}",
+              file=sys.stderr)
+
+
+def host():
+    return socket.gethostname().split(".")[0]
+
+
+def journal_tail(unit, lines=8):
+    result = subprocess.run(["journalctl", "--unit", unit, "--lines", str(lines), "--output", "cat",
+                             "--quiet", "--no-pager"], check=False, timeout=30,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return result.stdout.decode(errors="replace").strip()
+
+
+def check_recovery():
+    try:
+        if paused_units() is None:
+            return {}
+        resume()
+        return {}
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+        names = ", ".join(name.removesuffix(".service") for name in (safe_paused_units() or []))
+        return {"recovery": (
+            f"{host()}: apps stay stopped after the backup",
+            f"These apps were stopped for the nightly backup and won't start again: {names or 'unknown'}.\n"
+            f"Automatic restarts keep failing: {error}\n\n"
+            "Find the cause with journalctl -u <app>, then run: sudo /usr/libexec/homelab resume",
+            RECOVERY_GRACE)}
+
+
+def safe_paused_units():
+    try:
+        return paused_units()
+    except RuntimeError:
+        return None
+
+
+def check_units(state, now, skip):
+    names = [name for name in units() if name not in skip]
+    if not names:
+        return {}
+    shown = command("systemctl", "show", "--property=ActiveState,SubState,Result,NRestarts",
+                    *names, stdout=subprocess.PIPE, timeout=30)
+    blocks = shown.stdout.decode().strip().split("\n\n")
+    history = state.setdefault("restarts", {})
+    findings = {}
+    for name, block in zip(names, blocks):
+        info = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        restarts = int(info.get("NRestarts") or 0)
+        samples = [sample for sample in history.get(name, []) if now - sample[0] < 3600]
+        if samples and restarts < samples[-1][1]:
+            samples = []  # counter reset by a reboot or a manual restart
+        samples.append([now, restarts])
+        history[name] = samples
+        recent = restarts - samples[0][1]
+        active = info.get("ActiveState")
+        if active == "active" and recent < RESTART_LIMIT:
+            continue
+        # Stopped on purpose (systemctl stop) or held by a start condition: not a fault.
+        if active == "inactive" and info.get("Result") == "success":
+            continue
+        app = name.removesuffix(".service")
+        findings[f"unit:{name}"] = (
+            f"{host()}: {app} keeps failing",
+            f"{app} is {active} ({info.get('SubState')}) after {recent} automatic restarts in the "
+            "last hour, and restarting hasn't fixed it.\n\n"
+            f"Recent log:\n{journal_tail(name)}\n\nMore: journalctl -u {name}",
+            UNIT_GRACE)
+    for name in set(history) - set(names):
+        del history[name]
+    return findings
+
+
+def check_maintenance(now):
+    record = read_state("maintenance.json")
+    if not record:
+        # First run on this device: start the clock instead of alerting.
+        write_state("maintenance.json", {"succeeded": now})
+        return {}
+    local = time.localtime(now)
+    start = time.mktime((local.tm_year, local.tm_mon, local.tm_mday, NIGHTLY_HOUR, 0, 0, 0, 0, -1))
+    if now < start + NIGHTLY_WINDOW:
+        start = time.mktime((local.tm_year, local.tm_mon, local.tm_mday - 1, NIGHTLY_HOUR,
+                             0, 0, 0, 0, -1))
+    # Only when the Pi was up for that night's run: an outage is reported by the healthcheck.
+    if record.get("succeeded", 0) >= start or boot_time() > start:
+        return {}
+    last = record.get("succeeded")
+    since = time.strftime("%a %d %b %H:%M", time.localtime(last)) if last else "unknown"
+    return {"maintenance": (
+        f"{host()}: nightly backup and update failed",
+        f"The nightly run and its retries failed; the last success was {since}. "
+        "Until it succeeds there are no new backups and no security updates.\n"
+        f"Error: {record.get('error', 'unknown')}\n\n"
+        f"Recent log:\n{journal_tail('bootc-fetch-apply-updates.service')}\n\n"
+        "Fix the cause, then: sudo systemctl start bootc-fetch-apply-updates.service",
+        0)}
+
+
+def boot_time():
+    for line in Path("/proc/stat").read_text().splitlines():
+        if line.startswith("btime "):
+            return int(line.split()[1])
+    return 0
+
+
+def check_integrity():
+    record = read_state("integrity.json")
+    if record.get("failures", 0) < 2:
+        return {}
+    return {"integrity": (
+        f"{host()}: backup integrity check failed",
+        "restic check found errors in the S3 backup repository on two nights in a row, so restoring "
+        "may fail. New backups keep running.\n"
+        f"Error: {record.get('error', 'unknown')}\n\n"
+        "Open a restic session (docs/operations.md) and run restic check to see what is damaged.",
+        0)}
+
+
+def check_storage(incidents):
+    info = os.statvfs(ROOT)
+    if info.f_flag & os.ST_RDONLY:
+        return {"storage:read-only": (
+            f"{host()}: storage became read-only",
+            "The filesystem holding app data switched to read-only, usually because the SD card is "
+            "failing. Apps can't save data.\n\n"
+            "Check dmesg for I/O errors, then replace the card and restore from the backup.",
+            0)}
+    used = lambda: 100 - 100 * info.f_bavail / info.f_blocks
+    limit = DISK_CLEAR if "storage:full" in incidents else DISK_LIMIT
+    if used() >= limit:
+        # Unused images are the only space the system can reclaim on its own.
+        subprocess.run(["podman", "image", "prune", "--all", "--force"], check=False, timeout=600,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        info = os.statvfs(ROOT)
+    if used() < limit:
+        return {}
+    return {"storage:full": (
+        f"{host()}: storage is {used():.0f}% full",
+        "Unused container images are already removed. When it runs out, backups, updates and "
+        "apps fail.\n\nFind what grew: sudo du -xhd2 /var/lib/homelab/apps | sort -h | tail",
+        0)}
+
+
+def check_power(incidents):
+    result = subprocess.run(["journalctl", "_TRANSPORT=kernel", "--since=-24h",
+                             "--grep=Undervoltage detected", "--output=cat", "--quiet", "--no-pager"],
+                            check=False, timeout=60, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    count = len(result.stdout.splitlines())
+    if count < (1 if "power" in incidents else UNDERVOLTAGE_LIMIT):
+        return {}
+    return {"power": (
+        f"{host()}: power supply too weak",
+        f"The kernel reported under-voltage {count} times in the last 24 hours. That slows the Pi "
+        "and corrupts SD cards over time.\n\nUse the official 5.1 V / 3 A supply and a short cable.",
+        0)}
+
+
+def guarded(incidents, prefix, check, *args):
+    """A check that cannot run keeps its open incidents as they are (None = unknown)."""
+    try:
+        return check(*args)
+    except Exception as error:  # noqa: BLE001 - one broken probe must not silence the others
+        print(f"homelab: {check.__name__} failed: {error}", file=sys.stderr)
+        return {key: None for key in incidents if key.startswith(prefix)}
+
+
+def reconcile(incidents, findings, now, send):
+    for key, finding in findings.items():
+        if finding is None:
+            continue
+        title, text, grace = finding
+        incident = incidents.setdefault(key, {"since": now, "notified": False, "title": title})
+        incident.pop("resolved", None)
+        if not incident["notified"] and now - incident["since"] >= grace:
+            incident["title"] = title
+            incident["notified"] = send(f"🔴 {title}\n\n{text}")
+    for key, incident in list(incidents.items()):
+        if key in findings:
+            continue
+        if not incident["notified"] or send(f"✅ Resolved: {incident['title']}"):
+            del incidents[key]
+        else:
+            incident["resolved"] = True  # retry the all-clear on the next run
+
+
+def watch():
+    """Runs every few minutes: heal what can be healed, report what is still broken."""
+    settings = alert_settings()
+    with maintenance(wait=False) as idle:
+        # Nightly maintenance stops apps on purpose; judge the system once it finishes.
+        if idle:
+            now = time.time()
+            state = read_state("watch.json")
+            incidents = state.setdefault("incidents", {})
+            findings = guarded(incidents, "recovery", check_recovery)
+            findings |= guarded(incidents, "unit:", check_units, state, now,
+                                set(safe_paused_units() or ()))
+            findings |= guarded(incidents, "maintenance", check_maintenance, now)
+            findings |= guarded(incidents, "integrity", check_integrity)
+            findings |= guarded(incidents, "storage:", check_storage, incidents)
+            findings |= guarded(incidents, "power", check_power, incidents)
+            reconcile(incidents, findings, now, lambda text: send_telegram(settings, text))
+            write_state("watch.json", state)
+    ping_healthcheck(settings)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for name in ("prepare", "backup", "resume", "update-host"):
+    for name in ("prepare", "backup", "resume", "update-host", "watch"):
         sub.add_parser(name)
     args = parser.parse_args()
     if os.geteuid() != 0:
         raise RuntimeError("Run homelab maintenance as root")
+    if args.action == "watch":
+        watch()
+        return
     with maintenance():
         if args.action == "resume":
             resume()

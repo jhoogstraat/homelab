@@ -65,12 +65,13 @@ cat > /usr/lib/tmpfiles.d/homelab-containers.conf <<-'EOT'
 d /var/lib/homelab 0755 root root -
 d /var/lib/homelab/credentials 0700 root root -
 d /var/lib/homelab/maintenance 0700 root root -
+d /var/lib/homelab/monitor 0700 root root -
 d /var/cache/restic 0700 root root -
 d /var/lib/bluetooth 0700 root root -
 d /var/lib/bluetooth/mesh 0755 root root -
 EOT
 
-systemctl enable chrony-wait.service bluetooth.service firewalld.service NetworkManager-wait-online.service podman.socket systemd-resolved.service homelab.target homelab-recover.service bootc-fetch-apply-updates.timer
+systemctl enable chrony-wait.service bluetooth.service firewalld.service NetworkManager-wait-online.service podman.socket systemd-resolved.service homelab.target homelab-recover.service homelab-watch.timer bootc-fetch-apply-updates.timer
 firewall-offline-cmd --zone=public --add-service=https
 firewall-offline-cmd --zone=public --add-service=dns
 firewall-offline-cmd --zone=public --add-port=21063-21064/tcp
