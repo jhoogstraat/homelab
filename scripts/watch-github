@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Repository health for the update pipeline: heal what CI can heal, alert the owner about the rest.
+
+Healing comes first: a failed run on main or on a Renovate branch is rerun once, and the nightly
+scan closes findings that are gone. What is still broken afterwards becomes one GitHub issue
+labelled `alert` and one Telegram message; closing the incident sends one all-clear.
+"""
+
+import datetime
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+WORKFLOWS = ("Build bootc Image", "Build patched application images", "Image security", "Renovate")
+RERUN_AFTER = datetime.timedelta(minutes=20)     # let a registry or network blip pass first
+CRITICAL_GRACE = datetime.timedelta(days=2)      # nightly rebuilds and Renovate get two nights
+PR_GRACE = datetime.timedelta(days=3)
+TOKEN_WARNING = datetime.timedelta(days=14)
+LABEL = "alert"
+UNSENT = "alert-unsent"
+CRITICAL_PREFIX = "Critical fix available: "
+RUNBOOK = "docs/operations.md#pipeline-failures"
+
+
+def gh(*args):
+    result = subprocess.run(["gh", *args], check=True, stdout=subprocess.PIPE, text=True)
+    return json.loads(result.stdout) if result.stdout.strip() else None
+
+
+def parse_time(value):
+    return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def rerun(run):
+    print(f"Rerunning failed jobs of {run['workflowName']} {run['url']}")
+    subprocess.run(["gh", "run", "rerun", str(run["databaseId"]), "--failed"], check=True)
+
+
+def newest_failure(runs):
+    """The newest finished run if it failed; cancelled runs were replaced by newer ones."""
+    for run in runs:
+        if run["status"] != "completed" or run["conclusion"] in ("cancelled", "skipped"):
+            continue
+        return run if run["conclusion"] in ("failure", "timed_out", "startup_failure") else None
+    return None
+
+
+def heal_or_report(run):
+    """Rerun a first failure once it is old enough; report only a failed rerun."""
+    if run["attempt"] > 1:
+        return True
+    if now() - parse_time(run["updatedAt"]) >= RERUN_AFTER:
+        rerun(run)
+    return False
+
+
+def check_pipelines(open_criticals):
+    findings = {}
+    for workflow in WORKFLOWS:
+        runs = gh("run", "list", "--workflow", workflow, "--branch", "main", "--limit", "20", "--json",
+                  "databaseId,attempt,conclusion,status,event,updatedAt,url,workflowName")
+        run = newest_failure([r for r in runs if r["event"] != "pull_request"])
+        # A red scan with open finding issues is explained; check_criticals owns that case.
+        if run is None or (workflow == "Image security" and open_criticals):
+            continue
+        if heal_or_report(run):
+            findings[f"pipeline:{workflow}"] = (
+                f"CI: {workflow} keeps failing on main",
+                f"{workflow} failed again after an automatic rerun, so changes stop reaching the Pi.\n\n"
+                f"Run: {run['url']}\nWhat to do: {RUNBOOK}")
+    return findings
+
+
+def check_criticals(issues):
+    findings = {}
+    for issue in issues:
+        if now() - parse_time(issue["createdAt"]) < CRITICAL_GRACE:
+            continue
+        finding = issue["title"].removeprefix(CRITICAL_PREFIX)
+        findings[f"critical:{issue['number']}"] = (
+            f"Security fix stuck: {finding}",
+            "A pinned image has had a fixable critical finding for two days. Nightly rebuilds and "
+            "Renovate haven't removed it, so it needs a patch in images/<app>/ or your decision "
+            "on a dated exception.\n\n"
+            f"Issue: {issue['url']}")
+    return findings
+
+
+def check_renovate_prs():
+    findings = {}
+    prs = gh("pr", "list", "--state", "open", "--limit", "100", "--json",
+             "number,title,url,createdAt,headRefName,statusCheckRollup")
+    for pr in prs:
+        if not pr["headRefName"].startswith("renovate/"):
+            continue
+        runs = gh("run", "list", "--branch", pr["headRefName"], "--limit", "20", "--json",
+                  "databaseId,attempt,conclusion,status,event,updatedAt,url,workflowName")
+        newest = {}
+        for run in runs:
+            newest.setdefault(run["workflowName"], run)
+        for run in newest.values():
+            if newest_failure([run]):
+                heal_or_report(run)
+        if now() - parse_time(pr["createdAt"]) < PR_GRACE:
+            continue
+        failing = sorted({check.get("name") or check.get("context") for check in pr["statusCheckRollup"]
+                          if (check.get("conclusion") or check.get("state")) in
+                          ("FAILURE", "TIMED_OUT", "ERROR", "STARTUP_FAILURE")})
+        reason = (f"Its checks fail ({', '.join(failing)}), also after a rerun." if failing else
+                  "It needs your review (a major update), or Renovate can't merge it.")
+        findings[f"pr:{pr['number']}"] = (
+            f"Update waiting: {pr['title']}",
+            f"Open for three days. {reason}\n\n{pr['url']}")
+    return findings
+
+
+def check_token():
+    token = os.environ.get("RENOVATE_TOKEN")
+    if not token:
+        return {"token": ("RENOVATE_TOKEN is missing",
+                          "Renovate can't run, so no updates arrive. Add the secret again.")}
+    request = urllib.request.Request("https://api.github.com/rate_limit",
+                                     headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            expiry = response.headers.get("github-authentication-token-expiration")
+    except urllib.error.HTTPError as error:
+        if error.code == 401:
+            return {"token": ("RENOVATE_TOKEN expired",
+                              "Renovate can't run, so no updates arrive. Create a new fine-grained "
+                              "token (docs/operations.md, Maintenance) and update the secret.")}
+        raise
+    if expiry:
+        expires = datetime.datetime.strptime(expiry, "%Y-%m-%d %H:%M:%S %z")
+        if expires - now() < TOKEN_WARNING:
+            return {"token": (f"RENOVATE_TOKEN expires {expires:%d %b}",
+                              "After that Renovate stops and no updates arrive. Renew the token "
+                              "(docs/operations.md, Maintenance) and update the secret.")}
+    return {}
+
+
+def telegram(text):
+    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    if not token or not chat:
+        print("Telegram is not configured", file=sys.stderr)
+        return False
+    data = urllib.parse.urlencode({"chat_id": chat, "text": text[:4000],
+                                   "disable_web_page_preview": "true"}).encode()
+    try:
+        with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage",
+                                    data=data, timeout=30) as response:
+            return response.status == 200
+    except (OSError, urllib.error.URLError) as error:
+        # Never print the URL: it contains the bot token.
+        print(f"Telegram alert not delivered: {getattr(error, 'code', type(error).__name__)}",
+              file=sys.stderr)
+        return False
+
+
+def marker(key):
+    return f"<!-- alert-key: {key} -->"
+
+
+def incident_key(issue):
+    for line in issue["body"].splitlines():
+        if line.startswith("<!-- alert-key: ") and line.endswith(" -->"):
+            return line.removeprefix("<!-- alert-key: ").removesuffix(" -->")
+    return None
+
+
+def reconcile(findings, incidents):
+    """Open, re-deliver and close alert issues; one Telegram message per transition."""
+    for key, (title, text) in findings.items():
+        issue = incidents.get(key)
+        if issue is None:
+            created = subprocess.run(
+                ["gh", "issue", "create", "--label", LABEL, "--title", title,
+                 "--body", f"{text}\n\nCloses on its own once resolved.\n\n{marker(key)}"],
+                check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+            if not telegram(f"🔴 {title}\n\n{text}"):
+                subprocess.run(["gh", "issue", "edit", created, "--add-label", UNSENT], check=True)
+        elif any(label["name"] == UNSENT for label in issue["labels"]) and telegram(f"🔴 {title}\n\n{text}"):
+            subprocess.run(["gh", "issue", "edit", str(issue["number"]), "--remove-label", UNSENT],
+                           check=True)
+    for key, issue in incidents.items():
+        if key in findings:
+            continue
+        subprocess.run(["gh", "issue", "close", str(issue["number"]), "--comment", "Resolved."],
+                       check=True)
+        if not any(label["name"] == UNSENT for label in issue["labels"]):
+            telegram(f"✅ Resolved: {issue['title']}")
+
+
+def main():
+    for label, color, description in ((LABEL, "B60205", "Needs the owner; closes when resolved"),
+                                      (UNSENT, "FBCA04", "Telegram delivery pending")):
+        subprocess.run(["gh", "label", "create", label, "--color", color, "--description",
+                        description, "--force"], check=True, stdout=subprocess.DEVNULL)
+    open_issues = gh("issue", "list", "--state", "open", "--limit", "200", "--json",
+                     "number,title,body,labels,createdAt,url")
+    incidents = {key: issue for issue in open_issues
+                 if any(label["name"] == LABEL for label in issue["labels"])
+                 and (key := incident_key(issue))}
+    criticals = [issue for issue in open_issues if issue["title"].startswith(CRITICAL_PREFIX)]
+    findings, failed = {}, []
+    checks = (("pipeline:", check_pipelines, (criticals,)), ("critical:", check_criticals, (criticals,)),
+              ("pr:", check_renovate_prs, ()), ("token", check_token, ()))
+    for prefix, check, args in checks:
+        try:
+            findings |= check(*args)
+        except Exception as error:  # noqa: BLE001 - keep the other checks and their incidents
+            print(f"{prefix} check failed: {error}", file=sys.stderr)
+            failed.append(prefix)
+    # A check that could not run leaves its incidents open instead of resolving them.
+    reconcile(findings, {key: issue for key, issue in incidents.items()
+                         if not key.startswith(tuple(failed))})
+    if failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

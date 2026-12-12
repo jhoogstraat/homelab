@@ -30,6 +30,13 @@ Label="traefik.http.routers.vaultwarden.entrypoints=https"
 Label="traefik.http.routers.vaultwarden.service=vaultwarden"
 Label="traefik.http.services.vaultwarden.loadbalancer.server.port=8080"
 Label="subdomain=vault"
+# The image's own probe. A hung server is killed, and systemd restarts it.
+HealthCmd=/healthcheck.sh
+HealthInterval=1m
+HealthTimeout=10s
+HealthRetries=3
+HealthStartPeriod=2m
+HealthOnFailure=kill
 
 [Service]
 TimeoutStopSec=60

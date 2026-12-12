@@ -1,4 +1,5 @@
 import contextlib
+import io
 import importlib.machinery
 import importlib.util
 import json
@@ -9,6 +10,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -95,6 +97,9 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual((self.run / "secrets/current/glance/adguard-password").stat().st_mode & 0o777, 0o600)
         self.assertEqual((self.run / "secrets/current/depanator/telegram-bot-token").read_text(), "secret")
         self.assertFalse((self.run / "secrets/current/adguard-seed.json").exists())
+        self.assertEqual(homelab.alert_settings(), {"telegram-bot-token": "secret",
+                                                    "telegram-chat-id": "secret",
+                                                    "healthcheck-url": "secret"})
         self.assertFalse((self.state / "secrets").exists())
 
     def test_failed_secret_rotation_keeps_complete_previous_set(self):
@@ -311,27 +316,18 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse(any(call[0] == "systemd-run" for call in self.calls))
         self.assertNotIn(("systemctl", "reboot"), self.calls)
 
-    def test_backup_skips_stateless_units_and_pings_optional_heartbeat(self):
+    def test_backup_skips_stateless_units_and_clears_stale_locks_first(self):
         (self.quadlets / "cloudflared.container").write_text("[Container]\n")
         (self.quadlets / "socket-proxy.container").write_text("[Container]\n")
-        pinged = []
-        class DummyResponse:
-            def __enter__(self): return self
-            def __exit__(self, *args): pass
-        def fake_urlopen(url, timeout=10):
-            pinged.append(url)
-            return DummyResponse()
         active_all = lambda args, **kwargs: subprocess.CompletedProcess(args, 0)
-        with patch.dict(os.environ, BACKUP_HEARTBEAT_URL="https://hc-ping.com/test"), \
-             patch.object(homelab, "command", self.fake_command), \
-             patch.object(homelab.subprocess, "run", active_all), \
-             patch.object(homelab.urllib.request, "urlopen", fake_urlopen):
+        with patch.object(homelab, "command", self.fake_command), \
+             patch.object(homelab.subprocess, "run", active_all):
             homelab.backup()
         stop_call = next(call for call in self.calls if call[:2] == ("systemctl", "stop"))
         self.assertIn("glance.service", stop_call)
         self.assertNotIn("cloudflared.service", stop_call)
         self.assertNotIn("socket-proxy.service", stop_call)
-        self.assertEqual(pinged, ["https://hc-ping.com/test"])
+        self.assertLess(self.calls.index(("restic", "unlock")), self.calls.index(stop_call))
 
     def test_recovery_after_killed_backup_is_repeatable(self):
         homelab.save_paused_units(["glance.service"])
@@ -458,6 +454,208 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse((restored / manifest.relative_to(manifest.anchor)).exists())
         self.assertIn(("systemctl", "stop", "glance.service"), self.calls)
         self.assertIn(("systemctl", "start", "glance.service"), self.calls)
+
+
+class WatchTests(unittest.TestCase):
+    """homelab watch: heal first, then one message per incident and one all-clear."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.state, self.run, self.quadlets = root / "state", root / "run", root / "quadlets"
+        for path in (self.state, self.run, self.quadlets):
+            path.mkdir()
+        patcher = patch.multiple(homelab, ROOT=self.state, RUN=self.run, QUADLETS=self.quadlets,
+                                 DEVICE_QUADLETS=root / "device")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.sent = []
+
+    def send(self, text):
+        self.sent.append(text)
+        return True
+
+    def show(self, **units):
+        """Fake systemctl show: name=(ActiveState, Result, NRestarts)."""
+        for name in units:
+            (self.quadlets / f"{name}.container").write_text("[Container]\n")
+        def command(*args, **kwargs):
+            names = [arg.removesuffix(".service") for arg in args[3:]]
+            blocks = [f"ActiveState={units[n][0]}\nSubState=x\nResult={units[n][1]}\nNRestarts={units[n][2]}"
+                      for n in names]
+            return subprocess.CompletedProcess(args, 0, stdout="\n\n".join(blocks).encode())
+        return patch.object(homelab, "command", command)
+
+    def units(self, state, now, **units):
+        with self.show(**units), patch.object(homelab, "journal_tail", lambda unit: "log"):
+            return homelab.check_units(state, now, set())
+
+    def test_single_restart_and_manual_stop_are_not_faults(self):
+        state = {}
+        self.assertEqual(self.units(state, 0, papra=("active", "success", 0),
+                                    glance=("inactive", "success", 0)), {})
+        self.assertEqual(self.units(state, 300, papra=("active", "success", 1),
+                                    glance=("inactive", "success", 0)), {})
+
+    def test_crash_loop_and_failed_units_are_reported(self):
+        state = {}
+        self.units(state, 0, papra=("active", "success", 0), trek=("active", "success", 0))
+        findings = self.units(state, 900, papra=("active", "success", 3),
+                              trek=("failed", "exit-code", 0))
+        self.assertEqual(set(findings), {"unit:papra.service", "unit:trek.service"})
+        self.assertEqual(findings["unit:papra.service"][2], homelab.UNIT_GRACE)
+        # Restarts older than an hour no longer count.
+        self.assertEqual(self.units(state, 4600, papra=("active", "success", 3),
+                                    trek=("active", "success", 0)), {})
+
+    def test_restart_counter_reset_by_reboot_is_not_negative(self):
+        state = {}
+        self.units(state, 0, papra=("active", "success", 5))
+        self.assertEqual(self.units(state, 300, papra=("active", "success", 0)), {})
+
+    def test_incident_waits_for_grace_then_alerts_once_and_clears_once(self):
+        incidents, finding = {}, {"unit:papra.service": ("papra keeps failing", "details", 900)}
+        homelab.reconcile(incidents, finding, 0, self.send)
+        homelab.reconcile(incidents, finding, 600, self.send)
+        self.assertEqual(self.sent, [])
+        homelab.reconcile(incidents, finding, 900, self.send)
+        homelab.reconcile(incidents, finding, 1200, self.send)
+        self.assertEqual(self.sent, ["🔴 papra keeps failing\n\ndetails"])
+        homelab.reconcile(incidents, {}, 1500, self.send)
+        homelab.reconcile(incidents, {}, 1800, self.send)
+        self.assertEqual(self.sent[1:], ["✅ Resolved: papra keeps failing"])
+        self.assertEqual(incidents, {})
+
+    def test_healed_within_grace_sends_nothing(self):
+        incidents = {}
+        homelab.reconcile(incidents, {"recovery": ("apps stopped", "x", 900)}, 0, self.send)
+        homelab.reconcile(incidents, {}, 300, self.send)
+        self.assertEqual((self.sent, incidents), ([], {}))
+
+    def test_undelivered_messages_are_retried(self):
+        incidents, outcomes = {}, iter([False, True, False, True])
+        send = lambda text: (self.sent.append(text), next(outcomes))[1]
+        finding = {"power": ("power supply too weak", "x", 0)}
+        homelab.reconcile(incidents, finding, 0, send)
+        homelab.reconcile(incidents, finding, 300, send)
+        homelab.reconcile(incidents, {}, 600, send)
+        self.assertIn("power", incidents)
+        homelab.reconcile(incidents, {}, 900, send)
+        self.assertEqual(len(self.sent), 4)
+        self.assertEqual(incidents, {})
+
+    def test_unknown_check_result_keeps_the_incident_open(self):
+        incidents = {}
+        homelab.reconcile(incidents, {"power": ("p", "x", 0)}, 0, self.send)
+        homelab.reconcile(incidents, {"power": None}, 300, self.send)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("power", incidents)
+
+    def at(self, *fields):
+        return time.mktime((*fields, 0, 0, -1))
+
+    def test_nightly_failure_alerts_after_the_retry_window(self):
+        homelab.write_state("maintenance.json", {"succeeded": self.at(2026, 12, 10, 4, 5, 0),
+                                                 "failed": self.at(2026, 12, 11, 5, 10, 0),
+                                                 "error": "restic failed"})
+        booted = self.at(2026, 12, 1, 0, 0, 0)
+        with patch.object(homelab, "boot_time", lambda: booted), \
+             patch.object(homelab, "journal_tail", lambda unit: "log"):
+            # 05:30: retries may still succeed.
+            self.assertEqual(homelab.check_maintenance(self.at(2026, 12, 11, 5, 30, 0)), {})
+            findings = homelab.check_maintenance(self.at(2026, 12, 11, 7, 5, 0))
+        self.assertIn("restic failed", findings["maintenance"][1])
+
+    def test_nightly_success_or_pi_off_at_four_does_not_alert(self):
+        homelab.write_state("maintenance.json", {"succeeded": self.at(2026, 12, 11, 4, 5, 0)})
+        with patch.object(homelab, "boot_time", lambda: 0):
+            self.assertEqual(homelab.check_maintenance(self.at(2026, 12, 11, 12, 0, 0)), {})
+        homelab.write_state("maintenance.json", {"succeeded": self.at(2026, 12, 9, 4, 5, 0)})
+        booted = self.at(2026, 12, 11, 9, 0, 0)  # power was back only after the run
+        with patch.object(homelab, "boot_time", lambda: booted):
+            self.assertEqual(homelab.check_maintenance(self.at(2026, 12, 11, 12, 0, 0)), {})
+
+    def test_first_watch_starts_the_maintenance_clock(self):
+        self.assertEqual(homelab.check_maintenance(1000.0), {})
+        self.assertEqual(homelab.read_state("maintenance.json"), {"succeeded": 1000.0})
+
+    def test_update_records_success_and_failure(self):
+        with patch.object(homelab, "upgrade_host", lambda: homelab.maintenance_succeeded()):
+            homelab.update_host()
+        self.assertIn("succeeded", homelab.read_state("maintenance.json"))
+        def fail():
+            raise RuntimeError("Services did not become ready: papra.service")
+        with patch.object(homelab, "upgrade_host", fail), self.assertRaises(RuntimeError):
+            homelab.update_host()
+        record = homelab.read_state("maintenance.json")
+        self.assertEqual(record["error"], "Services did not become ready: papra.service")
+        self.assertIn("succeeded", record)
+
+    def test_integrity_check_runs_weekly_and_retries_failures_nightly(self):
+        calls = []
+        def check(*args, **kwargs):
+            calls.append(args)
+            if outcome == "fail":
+                raise subprocess.CalledProcessError(1, args)
+        with patch.object(homelab, "command", check):
+            outcome = "ok"
+            homelab.verify_backups()
+            homelab.verify_backups()  # within the week: skipped
+            self.assertEqual(len(calls), 1)
+            homelab.write_state("integrity.json", {"checked": 0, "failures": 0})
+            outcome = "fail"
+            homelab.verify_backups()
+            self.assertEqual(homelab.check_integrity(), {})
+            homelab.verify_backups()  # a failure retries the next night
+            self.assertIn("integrity", homelab.check_integrity())
+            outcome = "ok"
+            homelab.verify_backups()
+            self.assertEqual(homelab.check_integrity(), {})
+        self.assertEqual(calls[0], ("restic", "check", "--read-data-subset=5%"))
+
+    def test_recovery_resumes_on_its_own_and_reports_only_failures(self):
+        homelab.save_paused_units(["papra.service"])
+        with patch.object(homelab, "resume", homelab.clear_paused_units):
+            self.assertEqual(homelab.check_recovery(), {})
+        self.assertIsNone(homelab.paused_units())
+        homelab.save_paused_units(["papra.service"])
+        def broken():
+            raise RuntimeError("Services did not become ready: papra.service")
+        with patch.object(homelab, "resume", broken):
+            findings = homelab.check_recovery()
+        self.assertIn("papra", findings["recovery"][1])
+
+    def test_full_storage_is_pruned_before_alerting(self):
+        usage = iter([95, 80])
+        class Stat:
+            def __init__(self):
+                self.f_flag, self.f_blocks = 0, 100
+                self.f_bavail = 100 - next(usage)
+        pruned = []
+        run = lambda args, **kwargs: pruned.append(args)
+        with patch.object(homelab.os, "statvfs", lambda path: Stat()), \
+             patch.object(homelab.subprocess, "run", run):
+            self.assertEqual(homelab.check_storage({}), {})
+        self.assertEqual(pruned, [["podman", "image", "prune", "--all", "--force"]])
+
+    def test_watch_leaves_maintenance_alone_but_still_pings(self):
+        pings = []
+        with patch.object(homelab, "alert_settings", lambda: {"healthcheck-url": "u"}), \
+             patch.object(homelab, "ping_healthcheck", pings.append), \
+             patch.object(homelab, "check_units", lambda *a: self.fail("checked during maintenance")), \
+             homelab.maintenance():
+            homelab.watch()
+        self.assertEqual(pings, [{"healthcheck-url": "u"}])
+
+    def test_telegram_failures_never_print_the_token(self):
+        def refuse(url, **kwargs):
+            raise homelab.urllib.error.HTTPError(url, 401, "Unauthorized", {}, None)
+        settings = {"telegram-bot-token": "123:SECRET", "telegram-chat-id": "1", "healthcheck-url": "x"}
+        stderr = io.StringIO()
+        with patch.object(homelab.urllib.request, "urlopen", refuse), contextlib.redirect_stderr(stderr):
+            self.assertFalse(homelab.send_telegram(settings, "hi"))
+        self.assertNotIn("SECRET", stderr.getvalue())
 
 
 if __name__ == "__main__":

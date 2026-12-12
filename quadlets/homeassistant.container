@@ -26,6 +26,13 @@ Label="traefik.enable=true"
 Label="traefik.http.routers.homeassistant.entrypoints=https"
 Label="traefik.http.services.%p.loadbalancer.server.port=8123"
 Label="subdomain=ha"
+# Long start period: database migrations after an upgrade can take minutes.
+HealthCmd=curl -fsS -m 10 -o /dev/null http://127.0.0.1:8123/
+HealthInterval=1m
+HealthTimeout=15s
+HealthRetries=5
+HealthStartPeriod=15m
+HealthOnFailure=kill
 
 [Service]
 TimeoutStartSec=100

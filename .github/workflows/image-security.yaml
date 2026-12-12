@@ -35,16 +35,27 @@ jobs:
         with:
           name: image-security
           path: image-security.json
-      - name: Open issues for fixable CRITICAL findings
+      - name: Open and close issues for fixable CRITICAL findings
         if: always() && github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+        # Watch (scripts/watch-github) alerts the owner about issues still open after two days.
         run: |
-          open=$(gh issue list --state open --limit 200 --json title --jq '.[].title')
-          jq -r '.[] | (.image | split("@")[0] | sub("-sha-[0-9a-f]+$"; "")) as $image
-            | .fixable[]? | "Critical fix available: \($image) \(.)"' image-security.json | sort -u |
-            while IFS= read -r title; do
-              grep -Fxq "$title" <<<"$open" ||
-                gh issue create --title "$title" --body "Found by the nightly image scan. See the latest Image security run."
-            done
+          base='(.image | split("@")[0] | sub("-sha-[0-9a-f]+$"; ""))'
+          found=$(jq -r ".[] | $base as \$image | .fixable[]? | \"Critical fix available: \\(\$image) \\(.)\"" image-security.json | sort -u)
+          # Images whose scan failed say nothing about their findings; keep those issues open.
+          scanned=$(jq -r ".[] | select(.error == null) | $base" image-security.json | sort -u)
+          open=$(gh issue list --state open --limit 200 \
+            --json number,title --jq '.[] | select(.title | startswith("Critical fix available: ")) | "\(.number) \(.title)"')
+          while IFS= read -r title; do
+            [ -n "$title" ] || continue
+            cut -d' ' -f2- <<<"$open" | grep -Fxq "$title" ||
+              gh issue create --title "$title" --body "Found by the nightly image scan. See the latest Image security run."
+          done <<<"$found"
+          while read -r number _ _ _ image cve; do
+            [ -n "$number" ] || continue
+            grep -Fxq "$image" <<<"$scanned" || continue
+            grep -Fxq "Critical fix available: $image $cve" <<<"$found" ||
+              gh issue close "$number" --comment "No longer found by the nightly image scan."
+          done <<<"$open"

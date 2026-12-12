@@ -23,6 +23,12 @@ Environment=NODE_OPTIONS=--import=/run/secrets/load-env.mjs
 
 Label="traefik.enable=true"
 Label="traefik.http.routers.papra.entrypoints=https"
+HealthCmd=node -e "fetch('http://127.0.0.1:1221/api/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+HealthInterval=1m
+HealthTimeout=10s
+HealthRetries=3
+HealthStartPeriod=5m
+HealthOnFailure=kill
 
 [Service]
 MemoryMax=1G

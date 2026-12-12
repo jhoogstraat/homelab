@@ -30,6 +30,13 @@ Tmpfs=/tmp:rw,noexec,nosuid,size=64m
 DropCapability=ALL
 AddCapability=NET_BIND_SERVICE
 NoNewPrivileges=true
+# Ping entrypoint bound to the container's loopback (traefik.yml).
+HealthCmd=wget -q --spider http://127.0.0.1:8082/ping
+HealthInterval=1m
+HealthTimeout=10s
+HealthRetries=3
+HealthStartPeriod=1m
+HealthOnFailure=kill
 
 [Service]
 OOMScoreAdjust=-500

@@ -31,6 +31,13 @@ Environment=ENABLE_TIME_SYNC=true
 
 Label=traefik.enable=true
 Label=traefik.http.services.%p.loadbalancer.server.port=5580
+# The image's own probe and timings, made explicit so a failure restarts the server.
+HealthCmd=/usr/local/bin/healthcheck.sh
+HealthInterval=1m
+HealthTimeout=10s
+HealthRetries=6
+HealthStartPeriod=15m
+HealthOnFailure=kill
 
 [Service]
 TimeoutStartSec=100

@@ -49,6 +49,14 @@ entryPoints:
           - main: hoogstraat.de
             sans:
               - "*.hoogstraat.de"
+  # Container healthcheck only: loopback inside Traefik's namespace, no route from the LAN or tunnel.
+  ping:
+    address: 127.0.0.1:8082
+    http:
+      aliasHeadersStrategy: delete
+
+ping:
+  entryPoint: ping
 
 providers:
   providersThrottleDuration: 2s

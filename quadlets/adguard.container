@@ -20,6 +20,13 @@ Volume=/var/lib/homelab/apps/%p/data:/opt/adguardhome/work:Z,idmap
 Label="traefik.enable=true"
 Label="traefik.http.routers.adguard.entrypoints=https"
 Label="traefik.http.services.%p.loadbalancer.server.port=80"
+# Probes the web server, not DNS: an upstream outage must not restart the resolver.
+HealthCmd=wget -q --spider http://127.0.0.1:80/login.html
+HealthInterval=1m
+HealthTimeout=10s
+HealthRetries=3
+HealthStartPeriod=2m
+HealthOnFailure=kill
 
 [Service]
 OOMScoreAdjust=-500

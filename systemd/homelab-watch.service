@@ -1,0 +1,10 @@
+[Unit]
+Description=Heal homelab faults and alert the owner about the ones that stay
+After=homelab-prepare.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/homelab watch
+TimeoutStartSec=15min
+UMask=0077
