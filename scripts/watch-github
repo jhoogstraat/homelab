@@ -139,7 +139,8 @@ def check_token():
                               "token (docs/operations.md, Maintenance) and update the secret.")}
         raise
     if expiry:
-        expires = datetime.datetime.strptime(expiry, "%Y-%m-%d %H:%M:%S %z")
+        # GitHub sends "2027-10-24 22:00:00 UTC" or an offset such as "+0100".
+        expires = datetime.datetime.strptime(expiry.replace(" UTC", " +0000"), "%Y-%m-%d %H:%M:%S %z")
         if expires - now() < TOKEN_WARNING:
             return {"token": (f"RENOVATE_TOKEN expires {expires:%d %b}",
                               "After that Renovate stops and no updates arrive. Renew the token "

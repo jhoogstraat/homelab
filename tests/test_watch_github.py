@@ -117,6 +117,8 @@ class WatchGithubTests(unittest.TestCase):
 
     def test_token_expiry_warns_two_weeks_ahead(self):
         self.assertEqual(self.token("2027-02-01 00:00:00 +0100"), {})
+        self.assertEqual(self.token("2027-10-24 22:00:00 UTC"), {})
+        self.assertIn("expires 19 Dec", self.token("2026-12-19 22:00:00 UTC")["token"][0])
         self.assertIn("expires 20 Dec", self.token("2026-12-20 00:00:00 +0100")["token"][0])
         self.assertIn("expired", self.token(status=401)["token"][0])
         self.assertEqual(self.token(), {})  # no expiry date set
