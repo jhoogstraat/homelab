@@ -59,7 +59,7 @@ Self-healing that runs before any alert:
 
 | Message | Sent when | What to do |
 | --- | --- | --- |
-| healthchecks.io: `pi1` is down | No ping for 30 minutes: Pi off, hung, offline or `homelab watch` broken | Check power and network, then `ssh pi1 systemctl status homelab-watch.timer` |
+| healthchecks.io: `pi1` is down | No ping for about 2 hours: Pi off, hung, offline or `homelab watch` broken | Check power and network, then `ssh pi1 systemctl status homelab-watch.timer` |
 | `<app> keeps failing` | Down or 3+ restarts within an hour, for 15 minutes | Read the log in the message, `journalctl -u <app>` |
 | `apps stay stopped after the backup` | Automatic resume fails for 15 minutes | Fix the cause, `sudo /usr/libexec/homelab resume` ([Maintenance](#maintenance)) |
 | `nightly backup and update failed` | No successful run by 07:00 though the Pi was up at 04:00 | [Pi skipped the update](#pipeline-failures), then `sudo systemctl start bootc-fetch-apply-updates.service` |
@@ -74,7 +74,7 @@ Self-healing that runs before any alert:
 
 Pi alerts come from `homelab watch` (state in `/var/lib/homelab/monitor/`). Pipeline alerts come from the Watch workflow (`scripts/watch-github`, hourly and after each pipeline run); each open pipeline incident is also a GitHub issue labelled `alert`, closed automatically when resolved.
 
-Credentials: `secrets/alerts.enc.env` (SOPS, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `HEALTHCHECK_URL`) for the Pi, and the repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` for the workflow. The healthchecks.io check uses a 5-minute period, a 30-minute grace time and its own Telegram integration.
+Credentials: `secrets/alerts.enc.env` (SOPS, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `HEALTHCHECK_URL`) for the Pi, and the repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` for the workflow. The healthchecks.io check uses a 1-hour period, a 1-hour grace time (short internet outages stay quiet) and its own Telegram integration.
 
 ## Pipeline failures
 
