@@ -7,7 +7,7 @@ After=adguard.container socket-proxy.container
 [Container]
 ContainerName=traefik
 # renovate: datasource=docker depName=docker.io/traefik
-Image=docker.io/traefik:3@sha256:dfa0119fead67882b18e8395ddd0087434c2a7a4bd09352c5bc363072d4075ba
+Image=docker.io/traefik:3@sha256:2726607832a1f9475c4b011547ccc27bba3d29bca70841696e46fd3f3cdaf267
 UserNS=auto
 
 Network=homelab.network:ip=10.90.0.3
