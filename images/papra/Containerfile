@@ -10,7 +10,7 @@
 ARG PAPRA_VERSION=26.7.1
 ARG PAPRA_COMMIT=3078ac59e953ee9a96e8f5ad7a967ae39e594037
 
-FROM docker.io/library/golang:1.27.5-alpine@sha256:65d3a95d796975da5652187b1a07f045db323be4f36a9549d40b7a6ae36f51dc AS esbuild
+FROM docker.io/library/golang:1.27.5-alpine@sha256:03a6877afd64ab8dc5732dacba689a6a696f7463a1a71efee71fec74084025d1 AS esbuild
 RUN apk add --no-cache git
 WORKDIR /esbuild
 RUN git clone https://github.com/evanw/esbuild.git . \
