@@ -19,7 +19,7 @@ RUN git clone https://github.com/evanw/esbuild.git . \
     && git checkout d6b668f96fb00d6a6d035f058e38b6bd2507beb6 \
     && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/0.25.10 ./cmd/esbuild
 
-FROM docker.io/library/node:26.15.1-slim@sha256:4c639e467eb49f2898bf18c790355d70dbc50d4b179af2370e202e30e57d96bf AS base
+FROM docker.io/library/node:26.15.1-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS base
 RUN npm install -g pnpm@12.4.2
 
 FROM base AS source
