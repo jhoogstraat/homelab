@@ -7,8 +7,8 @@
 # that already exist, so upstream's own migration for them can follow.
 
 # Papra release and its commit, updated together by Renovate (custom manager in renovate.json).
-ARG PAPRA_VERSION=26.7.1
-ARG PAPRA_COMMIT=3078ac59e953ee9a96e8f5ad7a967ae39e594037
+ARG PAPRA_VERSION=26.8.0
+ARG PAPRA_COMMIT=8475d32791d0bc3bb5f45c8da9daf164d6ff3c0c
 
 FROM docker.io/library/golang:1.27.5-alpine@sha256:03a6877afd64ab8dc5732dacba689a6a696f7463a1a71efee71fec74084025d1 AS esbuild
 RUN apk add --no-cache git
