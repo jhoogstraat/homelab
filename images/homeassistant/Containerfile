@@ -1,5 +1,5 @@
 # 2026.12.2 still ships fixable CRITICAL findings in Alpine packages (ffmpeg CVE-2026-135736,
 # mbedtls CVE-2026-115490/CVE-2026-116375, openssh-client CVE-2026-123158).
 # Drop this recipe once an upstream release scans clean.
-FROM ghcr.io/home-assistant/home-assistant:2026.12.2@sha256:4003b64579a9a0a585f141ae49a4213d92fa808af47813c8ea7f40bffeba824f
+FROM ghcr.io/home-assistant/home-assistant:2026.12.3@sha256:59973221d31e6d6f1b59212011a7eb3b35b566806b194378e9900c025b35b010
 RUN apk upgrade --no-cache
