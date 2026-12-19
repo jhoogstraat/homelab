@@ -5,7 +5,7 @@ After=bluetooth.service
 
 [Container]
 ContainerName=matter
-Image=ghcr.io/jhoogstraat/homelab:matter-sha-f7221b9afcf4464af636f756dd00477a6ffd426b@sha256:7d0e5a1b636dfa90dc2da9ec1693f66b3b3c3ffa449effaa0fdf031362b6a0c0
+Image=ghcr.io/jhoogstraat/homelab:matter-sha-cbc041a340395ddd97207b4c8a25b5dcbde91243@sha256:bff487d5a3acb93889208e2a38dedc5399a510848b33a2a6b0306697b5955c1c
 
 Network=host
 

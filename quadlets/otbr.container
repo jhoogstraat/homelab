@@ -4,7 +4,7 @@ Description=OpenThread Border Router
 [Container]
 ContainerName=otbr
 # Patched ARM64 artifact; rebuild and scan before changing this pin.
-Image=ghcr.io/jhoogstraat/homelab:otbr-sha-f7221b9afcf4464af636f756dd00477a6ffd426b@sha256:fcdc95819f2a4a3d8ecb4063682b2e26c1ce33b093232d1ce77592f7fc2d47f8
+Image=ghcr.io/jhoogstraat/homelab:otbr-sha-cbc041a340395ddd97207b4c8a25b5dcbde91243@sha256:b8d75fab6fbb329861f1115becb3041a7013ee692a19a23dadd9485fa58fcb16
 
 Network=host
 
