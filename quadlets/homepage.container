@@ -6,7 +6,7 @@ After=adguard.container
 [Container]
 ContainerName=homepage
 # renovate: datasource=docker depName=ghcr.io/jhoogstraat/homepage
-Image=ghcr.io/jhoogstraat/homepage:latest@sha256:1656e583fc15e52841feeef16e62cd61938aa47966bc8ff730a9e9a011c6e526
+Image=ghcr.io/jhoogstraat/homepage:latest@sha256:aa584bf8ae6157139b5106c014fb3047967e6523135d115d0801d46197fe8292
 
 UserNS=auto
 User=1000:1000
