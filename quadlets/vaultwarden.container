@@ -4,7 +4,7 @@ Description=Vaultwarden (Bitwarden in Rust)
 [Container]
 ContainerName=vaultwarden
 # renovate: datasource=docker depName=docker.io/vaultwarden/server
-Image=docker.io/vaultwarden/server:latest-alpine@sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191
+Image=docker.io/vaultwarden/server:latest-alpine@sha256:2a74f1a9c84a5c51a516e506628b0ceadc4b86d59612857a724f4a0f91aa9707
 UserNS=auto
 
 Network=public.network:ip=10.92.0.7
