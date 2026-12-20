@@ -44,9 +44,13 @@ COPY --from=source /src/packages/std/package.json packages/std/package.json
 COPY --from=source /src/packages/search-parser/package.json packages/search-parser/package.json
 RUN pnpm install --frozen-lockfile --ignore-scripts
 COPY --from=source /src/ ./
+COPY images/papra/prune-optional-peers.mjs /tmp/prune-optional-peers.mjs
+# better-auth's optional vitest peer would otherwise ship vitest and vite (prune-optional-peers.mjs).
 RUN pnpm --filter "@papra/app-client..." run build \
     && pnpm --filter "@papra/app-server..." run build \
-    && pnpm --filter=@papra/app-server --prod deploy /prod/papra-server
+    && pnpm --filter=@papra/app-server --prod deploy /prod/papra-server \
+    && node /tmp/prune-optional-peers.mjs /prod/papra-server vitest \
+    && test -z "$(ls -d /prod/papra-server/node_modules/.pnpm/vite@* /prod/papra-server/node_modules/.pnpm/vitest@* 2>/dev/null)"
 
 FROM base
 ARG PAPRA_VERSION

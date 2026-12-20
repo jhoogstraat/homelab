@@ -6,7 +6,7 @@ The ARM64 derivatives in `images/` keep the pinned upstream application versions
 | --- | --- |
 | Home Assistant | Alpine package upgrades only |
 | OTBR | Debian package upgrades only; upstream tempio and OTBR binaries; `FLOW_CONTROL=0` in `configs/environment/otbr` |
-| Papra | Built from the release tag with `images/papra/better-auth-1.7.patch` (better-auth 1.7); Debian package upgrades; affected npm packages replaced with published fixes (`images/patch-node.py`); native esbuild copies rebuilt with current Go (`images/patch-esbuild.py`); `python3` purged after patching; `nonroot` user (uid 999) |
+| Papra | Built from the release tag with `images/papra/better-auth-1.7.patch` (better-auth 1.7); test toolchain pruned from the deployed `node_modules`; Debian package upgrades; affected npm packages replaced with published fixes (`images/patch-node.py`); native esbuild copies rebuilt with current Go (`images/patch-esbuild.py`); `python3` purged after patching; `nonroot` user (uid 999) |
 | TREK | KItinerary and `libxml2` removed, so booking-file import is unavailable |
 | Matter | Debian package upgrades; affected npm packages replaced with published fixes (`images/patch-node.py`); upstream `1000:1000` user |
 
@@ -27,6 +27,8 @@ Papra 26.7.1 pins better-auth 1.6.11, which has CVE-2026-114607; the fix exists 
 - better-auth and `@better-auth/expo` 1.7.30, with the lockfile.
 - Client: no `genericOAuthClient`; custom OAuth providers sign in through `signIn.social`, and two-factor enrolment asks for `method: "totp"`.
 - Server: migration `two-factor-account-lockout` adds the `failed_verification_count` and `locked_until` columns that 1.7's two-factor lockout writes. It skips columns that already exist.
+
+better-auth declares `vitest` as an optional peer, used only by its test helpers. pnpm links it from Papra's devDependencies, and `pnpm deploy --prod` keeps that link, so vitest, vite and the rest of the test toolchain shipped in the runtime image (CVE-2026-140097 in vite). `images/papra/prune-optional-peers.mjs` removes that link after the deploy, failing if the package is anything but an optional peer, and deletes the store entries the server no longer reaches. The build and `images/verify.sh` fail if vite or vitest is still in the image.
 
 Custom OAuth providers (`AUTH_PROVIDERS_CUSTOMS`, unused here) now call back to `/api/auth/callback/<providerId>` instead of `/api/auth/oauth2/callback/<providerId>`.
 
