@@ -4,7 +4,7 @@ Description=Adguard Home DNS Server
 [Container]
 ContainerName=adguard
 # renovate: datasource=docker depName=docker.io/adguard/adguardhome
-Image=docker.io/adguard/adguardhome:latest@sha256:bf07bd1fcdc47c4b5878897442d77ff8ed103de9cbe65c6b1d868829bf86d152
+Image=docker.io/adguard/adguardhome:latest@sha256:3b4649c9b1488ba0f4aca57c9a054bf70af1d712d34accd061c7d6fb7e450eb5
 UserNS=auto
 
 Network=homelab.network:ip=10.90.0.2
