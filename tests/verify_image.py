@@ -84,7 +84,9 @@ assert "TELEGRAM_BOT_TOKEN_FILE=/run/secrets/telegram-bot-token" in units["depan
 assert "/var/lib/homelab/apps/depanator/data:/data:Z,idmap" in units["depanator.service"]
 assert "--health-on-failure kill" in units["depanator.service"]
 assert "JWT_SIGNING_KEY_FILE=/run/secrets/jwt-signing-key" in units["second-brain.service"]
-assert "KITCHEN_TOKEN_FILE=/run/secrets/kitchen-token" in units["kitchen.service"]
+assert "KITCHEN_ISSUER_URL=https://kitchen.hoogstraat.net" in units["kitchen.service"]
+assert "KITCHEN_TENANTS_DIR=/data/households" in units["kitchen.service"]
+assert "KITCHEN_INVITE_CODE_FILE=/run/secrets/kitchen-invite-code" in units["kitchen.service"]
 assert "--publish" not in units["kitchen.service"]
 for hardened in ("cloudflared.service", "vaultwarden.service", "traefik.service", "glance.service", "kitchen.service"):
     assert "--read-only" in units[hardened], hardened

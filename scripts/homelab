@@ -31,7 +31,7 @@ SECRET_KEYS = {
     "beszel": ("TOKEN", "KEY"),
     "cloudflared": ("TUNNEL_TOKEN",),
     "depanator": ("TELEGRAM_BOT_TOKEN",),
-    "kitchen": ("KITCHEN_TOKEN",),
+    "kitchen": ("KITCHEN_INVITE_CODE",),
     "homepage": ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "SPOTIFY_REFRESH_TOKEN",
                  "BESZEL_PB_EMAIL", "BESZEL_PB_PASSWORD"),
     "papra": ("AUTH_SECRET", "DATABASE_AUTH_TOKEN", "DATABASE_ENCRYPTION_KEY"),
@@ -192,7 +192,7 @@ def stage_secrets():
             # Host alerting (homelab watch); never mounted into a container.
             "alerts": {name.lower().replace("_", "-"): value
                        for name, value in values["alerts"].items()},
-            "kitchen": {"kitchen-token": values["kitchen"]["KITCHEN_TOKEN"]},
+            "kitchen": {"kitchen-invite-code": values["kitchen"]["KITCHEN_INVITE_CODE"]},
             "second-brain": {name.lower().replace("_", "-"): value
                              for name, value in values["second-brain"].items()},
         }
