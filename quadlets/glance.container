@@ -6,7 +6,7 @@ After=adguard.container
 [Container]
 ContainerName=glance
 # renovate: datasource=docker depName=docker.io/glanceapp/glance
-Image=docker.io/glanceapp/glance:latest@sha256:4d7445bc7971836858ffddee5d7501f1efbabb6e694a45b1dde1a789bb1943bb
+Image=docker.io/glanceapp/glance:latest@sha256:fc61df09f3fcd996df2a860687af6103556bcf88477c9b6a58b2754ef295a24a
 UserNS=auto
 
 Network=homelab.network:ip=10.90.0.4
