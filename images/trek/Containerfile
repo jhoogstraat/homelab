@@ -1,6 +1,6 @@
 # 5.3.0 still ships CVE-2026-6653 (libxml2, no fixed Debian package).
 # Drop this recipe once an upstream release scans clean.
-FROM docker.io/mauriceboe/trek:5.3.0@sha256:f65ad939cf6edc8528b5648bd065e554b252fc23a0664494fb891ecddceccf7d
+FROM docker.io/mauriceboe/trek:5.3.1@sha256:80696f66e6df61a52632dfaac8f6b73053c6186943adb7e3d173de2af96669c7
 USER root
 # The optional KItinerary extractor pulls in Debian's unpatched libxml2.
 # TREK handles its absence; manual planning and provider-based AI parsing remain.
