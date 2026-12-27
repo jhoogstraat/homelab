@@ -4,7 +4,7 @@ Description=Kitchen Agent MCP server (meals, shopping, pantry, household supplie
 [Container]
 ContainerName=kitchen
 # renovate: datasource=docker depName=ghcr.io/jhoogstraat/muskelagent
-Image=ghcr.io/jhoogstraat/muskelagent:latest@sha256:6fd219c450a572157d3c70298fb70ca94f2d092a1b3d06bdd3e92f7bcdd535da
+Image=ghcr.io/jhoogstraat/muskelagent:latest@sha256:ae27b791bbdf88c54e3648dd7ece701f87f65f44767ba76735f0420c99d2ee6c
 UserNS=auto
 Network=public.network:ip=10.92.0.18
 # The image runs as `kitchen` (1000); /data holds the SQLite database (WAL) and the offer cache.
