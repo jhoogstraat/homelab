@@ -7,7 +7,7 @@ After=beszel-ui.container socket-proxy.container
 [Container]
 ContainerName=beszel-agent
 # renovate: datasource=docker depName=docker.io/henrygd/beszel-agent
-Image=docker.io/henrygd/beszel-agent:latest@sha256:343254226ae57a5cc6f8c23c755b1464730aba2abc7043116a2e222711ec6e1a
+Image=docker.io/henrygd/beszel-agent:latest@sha256:9f53c40dc1582e70e756a116b05de91a2fea0e0d418c79795230bb2e047af2f7
 UserNS=auto
 
 Network=homelab.network:ip=10.90.0.19
